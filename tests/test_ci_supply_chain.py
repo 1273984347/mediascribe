@@ -7,6 +7,7 @@ from typing import Any, Iterator
 
 import pytest
 import yaml
+from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -112,15 +113,16 @@ def _steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     return job.get("steps", [])
 
 
-def _walk_uses(node: Any) -> Iterator[str]:
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "uses":
-                yield value
+def _walk_uses(node: Any) -> Iterator[tuple[str, int]]:
+    if isinstance(node, MappingNode):
+        for key, value in node.value:
+            if isinstance(key, ScalarNode) and key.value == "uses":
+                assert isinstance(value, ScalarNode), "Action reference must be a scalar"
+                yield value.value, value.start_mark.line
             else:
                 yield from _walk_uses(value)
-    elif isinstance(node, list):
-        for value in node:
+    elif isinstance(node, SequenceNode):
+        for value in node.value:
             yield from _walk_uses(value)
 
 
@@ -139,11 +141,10 @@ def _install_sequence(lock_name: str) -> str:
 def validate_external_actions(workflow_dir: Path) -> None:
     """Reject mutable, unapproved, or uncommented external Action references."""
     for path in _workflow_paths(workflow_dir):
-        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            match = re.match(r"\s*(?:-\s*)?uses:\s*(\S+)(?:\s+#\s*(.+))?\s*$", line)
-            if match is None:
-                continue
-            reference, comment = match.groups()
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        for reference, line_index in _walk_uses(yaml.compose(text)):
+            line_number = line_index + 1
             if reference.startswith("./"):
                 assert (ROOT / reference.removeprefix("./")).is_file(), reference
                 continue
@@ -154,6 +155,7 @@ def validate_external_actions(workflow_dir: Path) -> None:
             assert action in ACTION_PINS, f"unapproved Action: {action}"
             expected_sha, expected_comment = ACTION_PINS[action]
             assert sha == expected_sha, f"unapproved SHA for {action}: {sha}"
+            comment = lines[line_index].partition("#")[2].strip()
             assert comment == expected_comment, (
                 f"{path.name}:{line_number}: missing version comment for {action}"
             )
@@ -310,6 +312,18 @@ def validate_install_contracts(workflow_dir: Path) -> None:
         assert "python -m build --sdist --wheel --no-isolation" in build_text
         assert "pip install build" not in build_text
         assert release["jobs"]["build"]["needs"] == ["test", "release-matrix"]
+
+
+def test_external_action_validator_rejects_flow_style_mutable_reference(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "test.yml").write_text(
+        "jobs:\n  scan:\n    steps:\n      - { uses: actions/checkout@v4 }\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(AssertionError, match="Action is not pinned to a full SHA"):
+        validate_external_actions(tmp_path)
 
 
 def test_external_actions_are_exact_approved_pins() -> None:
