@@ -90,7 +90,7 @@ whisper = [
 # Higher-accuracy ASR engines (optional, user chooses)
 whisperx = [
     "whisperx>=3.8.6,<4",
-    "pyannote.audio>=3.0.0,<4",
+    "pyannote.audio>=4.0.0,<5",
 ]
 faster-whisper = [
     "faster-whisper>=0.10.0,<2",

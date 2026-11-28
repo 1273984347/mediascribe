@@ -1,0 +1,5 @@
+# Build frontend for `python -m build --no-isolation` and editable installs.
+# Keep this list limited to build tooling; runtime/test packages come from uv.lock.
+build>=1.2.2
+setuptools>=77.0
+wheel

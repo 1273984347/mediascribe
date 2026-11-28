@@ -1,4 +1,6 @@
-# Dev dependencies — single source of truth is the [dev] extra in
-# pyproject.toml (pytest / pytest-cov / ruff / mypy).  `-e .` also installs
-# the package itself with its core runtime dependencies.
+# Development dependencies — the reproducible source of truth is uv.lock and the
+# hashed requirements-*.lock exports, including requirements-lint.lock for dev-only
+# tooling. This file remains a user-facing editable-install shim; CI installs the
+# build lock, the editable project without dependency resolution, then the applicable
+# hashed lock.
 -e .[dev]
