@@ -130,17 +130,17 @@ def regenerate_locks(
 
 
 def validate_lock_hashes(path: Path) -> None:
-    """Require at least one SHA-256 hash in every pinned requirement block."""
+    """Require at least one SHA-256 hash in every pinned requirement."""
     text = path.read_text(encoding="utf-8")
-    blocks = re.split(r"\n\s*\n", text)
-    requirements = [block for block in blocks if _REQUIREMENT_START.search(block)]
+    starts = [match.start() for match in _REQUIREMENT_START.finditer(text)]
+    requirements = [
+        text[start:end] for start, end in zip(starts, [*starts[1:], len(text)], strict=True)
+    ]
     if not requirements:
         raise ValueError(f"{path.name} contains no pinned requirements")
-    for block in requirements:
-        if not _SHA256_HASH.search(block):
-            first_line = next(
-                line for line in block.splitlines() if _REQUIREMENT_START.search(line)
-            )
+    for requirement in requirements:
+        if not _SHA256_HASH.search(requirement):
+            first_line = requirement.splitlines()[0]
             raise ValueError(f"missing SHA-256 hash for {first_line}")
 
 

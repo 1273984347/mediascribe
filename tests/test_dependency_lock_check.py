@@ -109,6 +109,20 @@ def test_validate_lock_hashes_rejects_a_naked_requirement(tmp_path: Path) -> Non
         module.validate_lock_hashes(lock)
 
 
+def test_validate_lock_hashes_rejects_unhashed_requirement_after_adjacent_hashed_one(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    lock = tmp_path / "requirements-ci.lock"
+    lock.write_text(
+        _hashed_requirement("pytest", "8.3.5") + "ruff==0.16.6\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="ruff==0.16.6"):
+        module.validate_lock_hashes(lock)
+
+
 def test_validate_lock_hashes_accepts_multiline_hashes(tmp_path: Path) -> None:
     module = _load_module()
     lock = tmp_path / "requirements-ci.lock"

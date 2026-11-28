@@ -26,10 +26,26 @@ def _package_names(path: Path) -> set[str]:
 
 def _assert_every_requirement_is_hashed(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
-    blocks = [block for block in re.split(r"\n\s*\n", text) if REQUIREMENT.search(block)]
-    assert blocks, f"{path.name} has no pinned requirements"
-    for block in blocks:
-        assert re.search(r"--hash=sha256:[0-9a-f]{64}", block), block
+    starts = [match.start() for match in REQUIREMENT.finditer(text)]
+    requirements = [
+        text[start:end] for start, end in zip(starts, [*starts[1:], len(text)], strict=True)
+    ]
+    assert requirements, f"{path.name} has no pinned requirements"
+    for requirement in requirements:
+        assert re.search(r"--hash=sha256:[0-9a-f]{64}", requirement), requirement
+
+
+def test_hash_contract_rejects_unhashed_requirement_after_adjacent_hashed_one(
+    tmp_path: Path,
+) -> None:
+    lock = tmp_path / "requirements-ci.lock"
+    lock.write_text(
+        f"pytest==8.3.5 \\\n    --hash=sha256:{'a' * 64}\nruff==0.16.6\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(AssertionError, match="ruff==0.16.6"):
+        _assert_every_requirement_is_hashed(lock)
 
 
 def test_uv_lock_covers_every_declared_extra() -> None:
