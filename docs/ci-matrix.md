@@ -37,6 +37,29 @@ on any of them blocks merge.  `bandit.yml` runs a single-Ubuntu
 Bandit scan on paths touching production code (MEDIUM+ fails);
 the release workflow re-runs it gating on HIGH only.
 
+## Dependency installation
+
+`uv.lock` is the dependency source of truth. The repository tracks four hashed
+pip locks:
+
+- `requirements-build.lock`: build frontend compiled from
+  `scripts/gates/requirements-build.in`;
+- `requirements-lint.lock`: the `dev` extra for lint and Bandit;
+- `requirements-ci.lock`: base plus `dev`, `ocr`, `web`, `mcp`, and
+  `faster-whisper`;
+- `requirements-release.lock`: the CI set plus `whisperx`.
+
+Python jobs install the build lock with hashes, install the editable project with
+`--no-deps --no-build-isolation`, then install the applicable lock with
+`--require-hashes`. CI uses pip, not `uv sync`.
+
+## Supply-chain controls
+
+External GitHub Actions are pinned to approved full commit SHAs. Workflows default
+to `permissions: {}` and grant permissions per job. Checkout does not persist
+credentials. The full release matrix has one implementation in
+`.github/workflows/reusable-release-matrix.yml`.
+
 ## Python floor
 
 `requires-python = ">=3.11"` (pyproject.toml).  3.8/3.9/3.10 are

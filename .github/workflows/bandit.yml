@@ -22,23 +22,15 @@ name: bandit
 on:
   push:
     branches: [main, master, develop]
-    paths:
-      - "mediascribe/**"
-      - ".github/workflows/bandit.yml"
   pull_request:
     branches: [main, master, develop]
-    paths:
-      - "mediascribe/**"
-      - ".github/workflows/bandit.yml"
   schedule:
     # Weekly scan so newly-discovered CVEs in our deps surface quickly
     # even if the dependency bumps themselves are silent.
     - cron: "0 4 * * 1"
   workflow_dispatch:
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 # P2-8(2026-11-22 CI 优化): bandit.yml 此前无并发组 —— 每次 push 都会
 # 排一个 ~30s 的 run。加组后同分支连推只跑最新(周 cron 不受影响)。
@@ -48,23 +40,28 @@ concurrency:
 
 jobs:
   bandit:
-    name: bandit (ubuntu, py3.12)
+    name: security / bandit
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
+    permissions:
+      contents: read
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Install Bandit
+      - name: Install Python dependencies from hashed lint lock
         run: |
-          python -m pip install --upgrade pip
-          pip install "bandit>=1.7,<2.0"
+          python -m pip install --require-hashes -r requirements-build.lock
+          python -m pip install -e . --no-deps --no-build-isolation
+          python -m pip install --require-hashes -r requirements-lint.lock
 
       - name: Run Bandit
         # ``-ll`` raises the alarm threshold to medium+.  Test trees are
@@ -91,10 +88,27 @@ jobs:
           # If a real run failed for reasons other than findings, propagate it.
           if [ -n "${EXIT:-}" ] && [ "$EXIT" -ne 0 ]; then exit "$EXIT"; fi
 
+      - name: Upload Bandit reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact@v4
+        with:
+          name: bandit-reports
+          path: bandit-reports/
+          if-no-files-found: warn
+          retention-days: 14
+
+  notify:
+    name: Notify maintainer (weekly Bandit failure)
+    needs: bandit
+    if: always() && needs.bandit.result == 'failure' && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
       - name: Notify maintainer on cron failure
-        # cron-fail-notify 范式(用户技能库): schedule 失败主动建/评 issue, 杜绝静默 fail。
-        if: failure() && github.event_name == 'schedule'
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # actions/github-script@v7
         with:
           script: |
             const label = 'cron-failure';
@@ -120,12 +134,3 @@ jobs:
                 body: body,
               });
             }
-
-      - name: Upload Bandit reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: bandit-reports
-          path: bandit-reports/
-          if-no-files-found: warn
-          retention-days: 14
