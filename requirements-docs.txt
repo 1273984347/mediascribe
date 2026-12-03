@@ -1,0 +1,12 @@
+# Documentation build dependencies — used by .github/workflows/docs.yml and
+# local `mkdocs build --strict`.  Deliberately separate from pyproject.toml:
+# the docs site does NOT import mediascribe (no mkdocstrings), so the package
+# and its ~40 core deps are not needed to build it.
+#
+# Why the pins: mkdocs-material 9.x warns that MkDocs 2.0 removes the plugin
+# system, rewrites the theming layer, and ships no migration path.  An
+# unpinned `pip install mkdocs-material` would turn `--strict` red on the day
+# that lands.  Keep the upper bounds until the theme supports 2.x.
+mkdocs>=1.6,<2
+mkdocs-material>=9.7,<10
+mkdocs-autorefs>=1.4,<2

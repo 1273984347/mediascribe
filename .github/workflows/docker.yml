@@ -1,0 +1,111 @@
+# Docker image build validation
+#
+# 2026-12-03 审查补齐: 仓库此前有 Dockerfile + docker-compose.yml,
+# dependabot 也配了 docker 生态(每周提 base image bump), release.yml 的注释
+# 还提到 "Docker Hub" —— 但**没有任何 workflow 构建过这个镜像**。
+# 结果是: 基础镜像升级、pyproject extra 改名、Dockerfile 里 COPY 的路径变动,
+# 全都没有 CI 校验, 直到用户 `docker compose up --build` 才炸。
+#
+# 本 workflow 只做 **build 校验**, 不 push 到任何 registry:
+#   * docs/one-click.md 记录的是本地 `docker compose up -d --build`,
+#     项目不发布镜像, 所以没有 push 目标;
+#   * 因此也不需要 registry 凭据。
+#
+# 成本控制: 只在 Dockerfile / compose / 依赖声明变动时触发, 外加每周一次
+# cron 兜底基础镜像腐化。镜像内会装 torch(whisper extra), 单次约数分钟,
+# 所以绝不能挂在每次 push 上。
+
+name: docker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "pyproject.toml"
+      - "requirements.txt"
+      - ".dockerignore"
+      - ".github/workflows/docker.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "pyproject.toml"
+      - "requirements.txt"
+      - ".dockerignore"
+      - ".github/workflows/docker.yml"
+  schedule:
+    # Weekly: catch a rotted base image (python:3.11-slim) even when
+    # nothing in the repo changed.
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # 只有 cron 失败通知需要写 issue; 与 bandit.yml 同构。
+  issues: write
+
+concurrency:
+  # Same reasoning as bandit.yml: the weekly cron must not be cancelled by a
+  # concurrent push run, otherwise base-image rot stays invisible.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+jobs:
+  build:
+    name: docker build (no push)
+    runs-on: ubuntu-24.04
+    # torch + paddle wheel download inside the builder stage dominates.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          # load: false —— 不把镜像导入 daemon, 省掉一次数 GB 的导出。
+          # 本 job 只验证「能构建」, 不做运行期冒烟(容器启动依赖 workspace
+          # 挂载与模型缓存, 在 runner 上跑会引入新的不稳定面)。
+          load: false
+          tags: mediascribe:ci
+          cache-from: type=gha
+          # ignore-error: dependabot 的 PR run 缓存权限受限, 写缓存可能 403;
+          # 缓存写不进去不该让「镜像能不能构建」这个结论变成红。
+          cache-to: type=gha,mode=max,ignore-error=true
+
+      - name: Notify maintainer on cron failure
+        # cron-fail-notify 范式(与 test.yml / bandit.yml 一致): 周构建失败
+        # 必须出声, 否则基础镜像腐化会一直沉默到下一个人手动看 Actions。
+        if: failure() && github.event_name == 'schedule'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const label = 'cron-failure';
+            const titlePrefix = 'MediaScribe weekly docker build cron failed';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = `Cron run failed at ${new Date().toISOString()}. Run URL: ${runUrl}. Use gh run view ${context.runId} --log-failed to see what broke. Auto-created; close after triage.`;
+            const issues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: 'open', labels: label, per_page: 10,
+            });
+            const existing = issues.data.find(i => i.title.startsWith(titlePrefix));
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Another failure at ${new Date().toISOString()}: ${runUrl}`,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title: titlePrefix + " (" + context.runId + ")",
+                labels: [label],
+                body: body,
+              });
+            }

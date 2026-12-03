@@ -1,19 +1,21 @@
 name: release
 
-# v3.2.0a release workflow
+# Release workflow (tag push, or manual dispatch on an existing tag).
 #
-# Trigger: push a tag matching ``v[0-9]+.[0-9]+.[0-9]+*`` (e.g. v3.2.0a, v3.2.0b).
+# Trigger: push a tag matching ``v[0-9]+.[0-9]+.[0-9]+*`` (e.g. v3.4.0a1).
 #
 # Pipeline:
-#   1. ``lint``        — ruff + bandit on Python 3.12
-#   2. ``test``        — pytest on Python 3.12 (full matrix runs in test.yml)
-#                        across Ubuntu / macOS / Windows (matrix subset for speed)
-#   3. ``build``       — sdist + manylinux wheel
-#   4. ``publish-pypi``  — uses ``PYPI_API_TOKEN`` secret (id-token for OIDC)
-#   6. ``github-release`` — uploads sdist/wheel + GITHUB_RELEASE_*.md
+#   1. ``lint``           — ruff + mypy + bandit (HIGH) on Python 3.12
+#   2. ``test``           — single sanity cell (ubuntu · py3.12); the full
+#                           3.11–3.13 × Linux/macOS/Windows matrix runs in
+#                           test.yml on the same tag push
+#   3. ``build``          — sdist + pure-Python wheel (py3-none-any)
+#   4. ``first-success``  — offline wheel install + real ASR on golden corpus
+#   5. ``publish-pypi``   — OIDC Trusted Publishing (gated by repo variable)
+#   6. ``github-release`` — uploads sdist/wheel + release notes
 #
 # Required secrets:
-#   PYPI_API_TOKEN          (Trusted Publishing OIDC recommended)
+#   none for PyPI — Trusted Publishing uses the OIDC token (id-token: write).
 
 on:
   push:
@@ -22,13 +24,23 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to release (must exist on origin/main)'
+        # 2026-12-03 审查修复: 此前默认 'v3.3.0' 且无校验 —— 点一次就
+        # 用 main HEAD 的制品发一个旧版本号的 release。现无默认值, 且
+        # 下方所有 checkout 都钉到该 tag, tag 不存在会立刻失败。
+        description: 'Existing tag to release (e.g. v3.4.0a1)'
         required: true
-        default: 'v3.3.0'
 
 permissions:
   contents: write
   id-token: write   # PyPI OIDC
+
+# 2026-12-03 审查修复: 此前无并发组 —— tag push 与 workflow_dispatch 并发,
+# 或人工 re-run 时两个 run 会同时走到 publish-pypi。PyPI 版本不可覆盖,
+# 后者必然 400 失败, 而 github-release 因 always() 仍会照常发版。
+# 发布不取消, 只串行。
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   # ------------------------------------------------------------------
@@ -39,7 +51,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # 钉到待发布的 tag: workflow_dispatch 时 github.ref 是 refs/heads/main,
+      # 不钉就会用 main HEAD 的源码去发一个 tag 的 release。
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -55,7 +71,9 @@ jobs:
         # continue-on-error 掩盖, 等于从未真正运行过。
         run: mypy mediascribe
       - name: bandit (exclude tests + static assets, gate on HIGH)
-        # 仅高危（HIGH）阻断发布；中危（MEDIUM）交给 bandit.yml 留档。
+        # 2026-12-03 审查: 阈值分层是**有意**的, 但此前注释写错了 ——
+        # bandit.yml 对 MEDIUM+ 是**阻断**(不是"留档"), 本 job 只兜 HIGH。
+        # 即: 中危由 bandit.yml 在 push 时拦, release 只保证高危不外泄。
         # MD5 缓存键已在 cache.py 标注 # nosec B324（非安全敏感）。
         # 排除路径用 -x/--exclude;--skip 只接检查 ID(如 B101),
         # 此前 `--skip '*/tests/*'` 是错误用法(2026-10-03 审查修复)。
@@ -75,12 +93,15 @@ jobs:
   # 2. test
   # ------------------------------------------------------------------
   test:
-    # 单一 sanity 组合即可:tag push 同时触发 test.yml 的 integration(5 组合)
-    # + matrix(3 OS × 3 py)全量门禁,此处再跑多组合属于重复开销
+    # 单一 sanity 组合即可: tag push 同时触发 test.yml 的 integration(4 组合)
+    # + matrix(3 OS × 3 py)全量门禁, 此处再跑多组合属于重复开销
     # (2026-10-03 审查收敛;如需恢复删掉 matrix 字段即可)。
     name: test (sanity · py3.12 · ubuntu)
     needs: lint
     timeout-minutes: 20
+    env:
+      # 与 test.yml 对齐: 显式关闭 E2E, 不依赖 marker 的隐式兜底。
+      MEDIASCRIBE_E2E: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -88,15 +109,25 @@ jobs:
         python: ['3.12']
     runs-on: ${{ matrix.os }}
     steps:
+      # 钉到待发布的 tag: workflow_dispatch 时 github.ref 是 refs/heads/main,
+      # 不钉就会用 main HEAD 的源码去发一个 tag 的 release。
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
           cache: 'pip'
-      - run: pip install -e ".[dev,ocr,web,faster-whisper,mcp]"
-      - name: pytest (deselect slow integration tests on PR builds)
+      # 2026-12-03: 去掉 ocr extra —— 全部 OCR 用例走 patch.dict(sys.modules)
+      # 降级路径, 不需要真实引擎; 而 easyocr 会拉 torch+torchvision。
+      - run: pip install -e ".[dev,web,faster-whisper,mcp]"
+      - name: pytest (unit selection, mirrors test.yml)
+        # 与 test.yml unit job 同参: 显式 ignore 掉真实 URL E2E 文件,
+        # 不只依赖模块级 marker 在 collection 阶段被筛掉。
         run: |
-          python -m pytest --no-header -q -m "not integration and not network"
+          python -m pytest tests/ --no-header -q \
+            --ignore=tests/test_e2e_real_urls.py \
+            -m "not integration and not network"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -114,7 +145,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # 钉到待发布的 tag: workflow_dispatch 时 github.ref 是 refs/heads/main,
+      # 不钉就会用 main HEAD 的源码去发一个 tag 的 release。
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -136,7 +171,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      # 钉到待发布的 tag: workflow_dispatch 时 github.ref 是 refs/heads/main,
+      # 不钉就会用 main HEAD 的源码去发一个 tag 的 release。
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -145,10 +184,9 @@ jobs:
         with:
           name: dist
           path: dist/
-      - name: Install ffmpeg and ffprobe
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+      # 与 test.yml 共用同一份安装逻辑(此前这里是第四份副本, 且唯一
+      # 还停在 apt 的一份 —— 见 .github/actions/setup-ffmpeg 的注释)。
+      - uses: ./.github/actions/setup-ffmpeg
       - name: Prepare offline wheelhouse and fixed model cache
         run: |
           python -m pip install huggingface_hub
@@ -186,7 +224,9 @@ jobs:
   # (Settings → Secrets and variables → Actions → Variables) AND configure
   # PyPI Trusted Publishing for this workflow (or switch the step to an
   # API token). Until then this job is skipped, so releases land on
-  # GitHub Releases / Docker Hub without touching PyPI.
+  # GitHub Releases only — there is no registry publish step (the
+  # Dockerfile is built locally via `docker compose up --build`; see
+  # docs/one-click.md). docker.yml only validates that build.
   # ------------------------------------------------------------------
   publish-pypi:
     name: publish · PyPI
@@ -216,49 +256,71 @@ jobs:
     if: always() && needs.build.result == 'success' && needs.first-success.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      # 单一来源: tag push 取 ref_name, workflow_dispatch 取输入。
+      # 2026-12-03 审查修复: 此前每个步骤各写一遍
+      # `[ "$TAG" = "$GITHUB_REF" ] && TAG=...`, 既重复又依赖 set -e 的
+      # 边缘行为; 改为 job 级 env, 下游步骤只读不推导。
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
+          # 必须钉到 tag: 否则 dispatch 时拿 main HEAD 去发 tag 的 release。
+          ref: ${{ github.event.inputs.tag || github.ref }}
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           name: dist
           path: dist/
+      - name: Verify tag exists and matches the built artifact
+        # 2026-12-03 审查新增: 这是 dispatch 路径的核心防线 ——
+        # 校验 tag 真实存在, 且 wheel 文件名里的版本号与该 tag 一致,
+        # 避免「Release 名叫 v3.3.0、制品其实是 3.4.0a1」这种错配。
+        run: |
+          git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null
+          VER="${RELEASE_TAG#v}"
+          WHL=$(ls dist/*.whl | head -1)
+          case "$WHL" in
+            *"mediascribe-${VER}-"*) echo "OK: $(basename "$WHL") matches ${RELEASE_TAG}" ;;
+            *)
+              echo "::error::wheel $(basename "$WHL") does not match tag ${RELEASE_TAG} (expected version ${VER})"
+              exit 1
+              ;;
+          esac
       - name: Extract version
         id: version
         run: |
-          TAG=${GITHUB_REF#refs/tags/}
-          [ "$TAG" = "$GITHUB_REF" ] && TAG=${{ github.event.inputs.tag }}
-          echo "version=${TAG}" >> $GITHUB_OUTPUT
+          TAG="${RELEASE_TAG}"
+          echo "version=${TAG}" >> "$GITHUB_OUTPUT"
           # prerelease = 版本号带 a/b/rc/dev 后缀(如 v3.4.0a1 / v3.4.0rc1)。
           # 此前 contains(...,'a') 会把任何含字母 a 的 tag 误判,
           # 且漏判 rc(2026-10-03 审查修复)。
           if [[ "$TAG" =~ (a|b|rc|dev)[0-9]*$ ]]; then
-            echo "prerelease=true" >> $GITHUB_OUTPUT
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
           else
-            echo "prerelease=false" >> $GITHUB_OUTPUT
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Pick release notes file
         id: notes
-        # TAG 此前在本步骤未定义 → VER 恒为空, 永远回退 GITHUB_RELEASE.md
-        # (2026-10-29 审查修复: 与 version 步骤同源取 tag)
         # 2026-10-31: 发布说明草稿不再入库 (公开/私有内容分离)。
         # 无草稿时现场生成最小兜底, 保证发布链在缺文件时不硬失败。
         run: |
-          TAG=${GITHUB_REF#refs/tags/}
-          [ "$TAG" = "$GITHUB_REF" ] && TAG=${{ github.event.inputs.tag }}
-          VER=${TAG#v}  # strip leading v
+          VER="${RELEASE_TAG#v}"  # strip leading v
           FILE="GITHUB_RELEASE_${VER}.md"
           if [ ! -f "$FILE" ]; then
             FILE="GITHUB_RELEASE.md"
           fi
           if [ ! -f "$FILE" ]; then
-            printf '# %s\n\nSee [CHANGELOG](CHANGELOG.md) for details.\n' "$TAG" > "$FILE"
+            printf '# %s\n\nSee [CHANGELOG](CHANGELOG.md) for details.\n' "$RELEASE_TAG" > "$FILE"
           fi
-          echo "file=${FILE}" >> $GITHUB_OUTPUT
+          echo "file=${FILE}" >> "$GITHUB_OUTPUT"
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          # 2026-12-03 审查修复: 此前未传 tag_name —— 该 action 默认取
+          # github.ref_name, dispatch 时会变成 "main", 于是发出一条挂在
+          # main 分支上的 release。必须显式钉 tag。
+          tag_name: ${{ steps.version.outputs.version }}
           name: ${{ steps.version.outputs.version }}
           draft: false
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
@@ -281,11 +343,12 @@ jobs:
     steps:
       - name: Print summary
         run: |
-          echo "## Release ${{ github.ref_name }} shipped" >> $GITHUB_STEP_SUMMARY
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "## Release ${TAG} shipped" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           if [ "${{ needs.publish-pypi.result }}" = "success" ]; then
-            echo "- PyPI: https://pypi.org/project/mediascribe/${{ github.ref_name }}/" >> $GITHUB_STEP_SUMMARY
+            echo "- PyPI: https://pypi.org/project/mediascribe/${TAG}/" >> $GITHUB_STEP_SUMMARY
           else
             echo "- PyPI: skipped (set repo variable ENABLE_PYPI_PUBLISH=true to enable)" >> $GITHUB_STEP_SUMMARY
           fi
-          echo "- GitHub: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- GitHub: https://github.com/${{ github.repository }}/releases/tag/${TAG}" >> $GITHUB_STEP_SUMMARY

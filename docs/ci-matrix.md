@@ -1,27 +1,46 @@
 # CI matrix
 
 The repo runs different job sets depending on the trigger:
-**PR / push to main** runs the fast gate; **tags and develop** run
-the full matrix. Source of truth: `.github/workflows/test.yml`.
+**PR / push to main** runs the fast gate; **tags** run the full matrix.
+There is no `develop` branch — the earlier `develop` entries were dead
+configuration and were removed on 2026-12-03. Source of truth:
+`.github/workflows/test.yml`.
 
 ## Jobs
 
 | Job | Purpose | Trigger | Matrix |
 |-----|---------|---------|--------|
-| `lint` | `ruff check .` + `ruff format --check .` (ruff pinned in dev extra) | every PR/push | 1 cell |
-| `unit` | fast unit suite (`-m "not integration and not network"`) **with coverage** (`pytest --cov`, **75 %** floor matching the README badge; Codecov + `coverage.xml` artifact uploaded here) | every PR/push | Ubuntu + py3.11 |
-| `integration` | E2E (`MEDIASCRIBE_E2E=1`, incl. Playwright — browsers pulled through an `actions/cache` keyed on `pyproject.toml`; Windows ffmpeg comes from the same BtbN static build as Linux) | push to main / tags / nightly cron / manual | Ubuntu+Windows × py3.11, 3.12 |
-| `matrix` | full cross-platform smoke | tags + develop | Ubuntu/macOS/Windows × py3.11, 3.12, 3.13 (macOS: 2 of 3) |
+| `lint` | `ruff check .` + `ruff format --check .` + `mypy mediascribe` (tool versions come from the `dev` extra — `pyproject.toml` is the single source of truth) | every PR/push to main | 1 cell |
+| `unit` | fast unit suite (`-m "not integration and not network"`, `--ignore=tests/test_e2e_real_urls.py`) **with coverage** (`pytest --cov`, **75 %** floor matching the README badge; Codecov + `coverage.xml` artifact uploaded here) | every PR/push to main | Ubuntu × py3.11, 3.12 |
+| `integration` | `-m integration` selection (the real-URL E2E in `tests/test_e2e_real_urls.py`); the Windows py3.11 cell instead runs the full `-m "not network"` suite as a regression guard | push to main / tags / nightly cron / manual dispatch with `run_integration=true` | Ubuntu+Windows × py3.11, 3.12 |
+| `matrix` | full cross-platform smoke | tags only | Ubuntu/macOS/Windows × py3.11, 3.12, 3.13 (macOS: 2 of 3) |
 
 There is no standalone `coverage` job since 2026-11-21: it duplicated
 the `unit` selection exactly, so `pytest --cov` now runs **inside**
 `unit` (one install, one test pass).
 
-Test jobs install through **pip + cache**. The integration job runs the
-`integration` selection on Ubuntu and Windows; those tests primarily exercise
-URL parsing and do not install Playwright Chromium. The Windows py3.11 cell
-keeps the full non-network suite as a regression guard. WhisperX is installed
-only for nightly/tag coverage.
+Test jobs install through **pip + cache** (`uv` is used only in `lint`,
+where it measured 4× faster on a two-tool install). The integration job runs
+the `integration` selection on Ubuntu and Windows; those tests only exercise
+URL parsing and **do not install Playwright Chromium** — the four Playwright
+steps were removed on 2026-11-22 once it was established that no
+`integration`-marked test opens a browser. WhisperX is installed only for
+nightly and tag coverage; the other cells deliberately skip it because
+`pyannote → speechbrain → lightning` pulls the whole torch chain and cost
+~1m40s per job.
+
+Neither `unit` nor `integration` installs the `ocr` extra: every OCR test
+runs through `patch.dict(sys.modules, {...: None})` degradation paths, so no
+real engine is needed — and `easyocr` would drag `torch` back in, undoing the
+WhisperX saving above.
+
+ffmpeg/ffprobe installation lives in exactly one place:
+`.github/actions/setup-ffmpeg` (BtbN static builds on Linux and Windows,
+Homebrew on macOS). Four jobs call it — `unit`, `integration`, `matrix`, and
+release's `first-success`. `tests/test_workflow_hygiene.py` fails the build if
+any workflow starts inlining the download again, if a job that needs ffmpeg
+stops calling the action, or if a matrix job names its artifact without a
+matrix variable (`upload-artifact@v4` rejects duplicate names within a run).
 
 The release workflow builds sdist/wheel, prepares an offline wheelhouse and a
 fixed faster-whisper model revision, then runs
@@ -34,8 +53,21 @@ Measured wall times for main-push `Tests` runs (diagnosis report:
 
 The `lint` and `unit` jobs are **gating**: a red light
 on any of them blocks merge.  `bandit.yml` runs a single-Ubuntu
-Bandit scan on paths touching production code (MEDIUM+ fails);
-the release workflow re-runs it gating on HIGH only.
+Bandit scan on paths touching production code (**MEDIUM+ blocks**);
+the release workflow re-runs it gating on **HIGH only**, so a medium
+finding stops the merge but does not by itself stop a tag release.
+
+## Docs and Docker gates
+
+- `docs.yml` builds the site with `mkdocs build --strict` on **every PR that
+  touches `docs/**`, `mkdocs.yml` or `requirements-docs.txt`**, and deploys
+  only from `main`. Doc dependencies are pinned in `requirements-docs.txt`
+  (`mkdocs<2` / `mkdocs-material<10`) because MkDocs 2.0 removes the plugin
+  system and has no migration path.
+- `docker.yml` builds the root `Dockerfile` (no registry push — the project
+  ships no image, users run `docker compose up --build`) when the Dockerfile,
+  compose file, or dependency declarations change, plus a weekly cron to catch
+  base-image rot. This is also what validates Dependabot's `docker` PRs.
 
 ## Python floor
 
@@ -46,9 +78,17 @@ releases lags).
 
 ## Concurrency
 
-We cancel in-progress runs of the same branch unless the branch
+`test.yml` cancels in-progress runs of the same branch unless the branch
 is `main` or a tag (so we always see the result of every commit
 on `main`, and never cancel a release run).
+
+`bandit.yml` and `docker.yml` key their concurrency group on the **event
+name** as well as the ref, so a weekly cron run can never be cancelled by a
+concurrent push — a cancelled run reports neither success nor failure, and the
+`cron-failure` notifier only fires on `failure()`.
+
+`release.yml` serialises on `release-<ref>` with `cancel-in-progress: false`:
+two concurrent publishes would race on an immutable PyPI version.
 
 ## Adding a new Python or OS
 

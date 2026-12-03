@@ -1,0 +1,71 @@
+# Composite action: install ffmpeg + ffprobe on any runner OS.
+#
+# 2026-12-03 抽出。此前同一段安装逻辑在 4 个地方各写一遍
+# (test.yml 的 unit / integration / matrix 三个 job + release.yml 的
+# first-success), 四份副本已经开始漂移 —— release.yml 那份还停留在 apt。
+#
+# 为什么不用 apt / choco:
+#   2026-10-02 复盘 —— 安装类步骤是首推红灯的最大来源, apt 源在 runner 上
+#   会挂满 10/20 分钟直到 job 超时。BtbN 的 GitHub Release 静态构建走 GitHub
+#   CDN, 数秒完成, 且自带 ffmpeg + ffprobe, Linux 与 Windows 同构。
+#   macOS 没有对应的静态构建, 只能用 Homebrew(已预装在 runner 上)。
+#
+# 用法(必须先 actions/checkout, 因为引用的是本仓库内的相对路径):
+#
+#     - uses: actions/checkout@v4
+#     - uses: ./.github/actions/setup-ffmpeg
+#
+# 注意: 复合动作里的每个 run 步骤都必须显式写 `shell:` —— 这是 GitHub 的
+# 硬性要求, 与 workflow 里 run 步骤可以省略 shell 不同。
+#
+# 校验放在各平台步骤内部而不是共用一个步骤: 共用步骤要么写 `shell: bash`
+# (Windows 上依赖 Git Bash 存在), 要么写 `shell: pwsh`(Linux/macOS 上没有),
+# 都会引入新的平台假设。两个二进制都就地打印版本, 缺哪个都会立刻非零退出。
+
+name: 'Setup ffmpeg'
+description: >-
+  Install ffmpeg + ffprobe from BtbN static builds (Linux/Windows) or
+  Homebrew (macOS), and verify both binaries run.
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install ffmpeg + ffprobe (Linux, BtbN static build)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        curl -fsSL --retry 3 -o /tmp/ffmpeg.tar.xz \
+          https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
+        mkdir -p /tmp/ffx
+        tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffx
+        sudo find /tmp/ffx -type f -name ffmpeg -exec install -m 0755 {} /usr/local/bin/ffmpeg \;
+        sudo find /tmp/ffx -type f -name ffprobe -exec install -m 0755 {} /usr/local/bin/ffprobe \;
+        ffmpeg -version | head -1
+        ffprobe -version | head -1
+
+    - name: Install ffmpeg + ffprobe (Windows, BtbN static build)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\ffmpeg.zip" "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+        Expand-Archive -Path "$env:RUNNER_TEMP\ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP\ffx" -Force
+        $bin = "$env:RUNNER_TEMP\ffbin"
+        New-Item -ItemType Directory -Force -Path $bin | Out-Null
+        Copy-Item (Get-ChildItem "$env:RUNNER_TEMP\ffx" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName "$bin\ffmpeg.exe"
+        Copy-Item (Get-ChildItem "$env:RUNNER_TEMP\ffx" -Recurse -Filter ffprobe.exe | Select-Object -First 1).FullName "$bin\ffprobe.exe"
+        Add-Content $env:GITHUB_PATH $bin
+        & "$bin\ffmpeg.exe" -version | Select-Object -First 1
+        & "$bin\ffprobe.exe" -version | Select-Object -First 1
+
+    - name: Install ffmpeg (macOS, Homebrew)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        set -euo pipefail
+        # HOMEBREW_NO_AUTO_UPDATE: runner 上的 brew 索引通常是旧的, 自动
+        # update 会白等 1-2 分钟; 装 latest 并不需要它。
+        HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+        ffmpeg -version | head -1
+        ffprobe -version | head -1

@@ -2,10 +2,11 @@ name: Tests
 
 on:
   push:
-    branches: [ main, develop ]
+    # 2026-12-03 审查: 只有 main —— develop/master 从未存在过, 是死配置。
+    branches: [ main ]
     tags: [ "v*" ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main ]
     # P1-4(2026-11-22): 仅 PR 路径做路径过滤。push 路径**有意不加**:
     # paths-ignore 对 tag push 同样生效, 会把"纯 md 差异的 v* tag"的
     # integration E2E 发布门禁整个跳过(风险>收益); 本仓库当前直推
@@ -35,8 +36,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
+  # 2026-12-03 审查: 此前在 workflow 级授予 issues: write, 而只有 notify
+  # job 需要它。收窄到最小权限, 写权限只在 notify job 上单独声明。
   contents: read
-  issues: write
 
 env:
   PYTHONDONTWRITEBYTECODE: "1"
@@ -47,7 +49,7 @@ env:
 
 jobs:
   # -------------------------------------------------------------------------
-  # 1. lint — fastest possible feedback (~15s)
+  # 1. lint — fastest possible feedback (~1min: uv 装 dev extra + ruff + mypy)
   # -------------------------------------------------------------------------
   lint:
     name: Lint (ruff)
@@ -60,21 +62,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      # P0-3(2026-11-22, 实测后保留): lint 只装 2 个工具, uv 走
-      # setup-uv@v5 —— 实测 65s→11-14s(4×)。重装 200 包的测试 job
-      # 则回退 pip(见 unit/integration: uv sync 热轮实测 379-451s,
-      # 反而慢于 pip 热缓存 82-183s, 怀疑 GH 缓存配额驱逐)。
+      # P0-3(2026-11-22, 实测后保留): lint 只装工具链, uv 走 setup-uv@v5
+      # —— 实测 65s→11-14s(4×)。重装 200 包的测试 job 则回退 pip(见
+      # unit/integration: uv sync 热轮实测 379-451s, 反而慢于 pip 热缓存
+      # 82-183s, 怀疑 GH 缓存配额驱逐)。
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
       - name: Install lint tools
-        # 上游 ruff 0.17 起不再支持 `--statistics` + 非文本输出格式组合,
-        # 保险起见锁到与本地开发一致的版本。mypy 与 dev extra 同参
-        # (>=1.15,<3) — 2026-10-03 起为阻断门禁, 单独轻量安装避免
-        # 拖整个 dev extra(torch 等)进来。
-        run: uv pip install --system "ruff==0.16.6" "mypy>=1.15,<3"
+        # 2026-12-03 审查修复: 此前在此硬锁 `ruff==0.16.6`, 与 pyproject 的
+        # `ruff>=0.16,<0.17` 形成两个事实源(本机实装 0.16.9), 而
+        # `ruff format` 在 patch 之间也会改变换行决策 —— 典型的「本地绿、
+        # CI 红」。现直接从 dev extra 取版本, pyproject 成为唯一事实源。
+        # dev extra 不含 torch(ASR 引擎全在可选 extra), 装完仍是秒级。
+        run: uv pip install --system -e ".[dev]"
       - name: ruff check
         run: ruff check . --output-format=github
       - name: ruff format (check only)
@@ -105,10 +108,11 @@ jobs:
       MEDIASCRIBE_E2E: "0"
     steps:
       - uses: actions/checkout@v4
-      # 2026-11-22 定向回滚: 测试 job 装 ~200 包(torch+CUDA), pip 热缓存
+      # 2026-11-22 定向回滚: 测试 job 当时装 ~200 包(torch+CUDA), pip 热缓存
       # 实测 82-183s; uv sync 热轮实测 ubuntu 379-451s 且 "Post Install uv"
       # 0s —— 疑似免费档 10GB 缓存配额驱逐导致 uv 缓存未恢复。pip+cache
       # 是被 7/7 命中验证过的路径, 回退之; uv 仅保留在 lint job(实测 4×)。
+      # 2026-12-03: ocr extra 摘除后本 job 已不含 torch, 但缓存路径不变。
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -117,22 +121,19 @@ jobs:
             pyproject.toml
             requirements.txt
             requirements-dev.txt
-      - name: Install ffmpeg + ffprobe (Ubuntu, static build)
-        # apt 源在 runner 上易卡死(2026-10-02 复盘: 挂满 10/20 分钟作业超时,
-        # 是首推红灯最大来源)。改用 BtbN GitHub Release 静态构建, 走 GitHub
-        # CDN 数秒完成, 自带 ffmpeg + ffprobe。
-        if: runner.os == 'Linux'
-        run: |
-          curl -fsSL --retry 3 -o /tmp/ffmpeg.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
-          mkdir -p /tmp/ffx
-          tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffx
-          sudo find /tmp/ffx -type f -name ffmpeg -exec install -m 0755 {} /usr/local/bin/ffmpeg \;
-          sudo find /tmp/ffx -type f -name ffprobe -exec install -m 0755 {} /usr/local/bin/ffprobe \;
-          ffmpeg -version | head -1
+      # ffmpeg 安装逻辑统一在 .github/actions/setup-ffmpeg —— 此前四个 job
+      # 各抄一份, 已经漂移(release.yml 那份还停在 apt)。
+      - uses: ./.github/actions/setup-ffmpeg
       - name: Install Python deps
+        # 2026-12-03 审查修复: 去掉 ocr extra。全部 OCR 用例都走
+        # patch.dict(sys.modules, {"paddleocr": None, ...}) 的降级路径
+        # (tests/test_bilingual_and_ocr.py、tests/test_performance_optimisations.py),
+        # 不需要真实引擎; 而 easyocr 会拉 torch+torchvision、paddleocr 会拉
+        # paddlepaddle —— 装了它, 下面 P0-1「去掉 whisperx 以躲开 torch」
+        # 的优化就白做了。
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,ocr,web,faster-whisper,mcp]"
+          pip install -e ".[dev,web,faster-whisper,mcp]"
       - name: Run unit tests (with coverage)
         # YAML 折叠标量(>)把多行折成一行 — Windows pwsh 不认 ``\`` 续行,
         # 之前尾随的 ``\`` 被当成独立参数(= 盘根目录)让 pytest 扫全盘。
@@ -148,7 +149,12 @@ jobs:
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: coverage-xml
+          # 2026-12-03 复核修复: upload-artifact@v4 起 artifact 名称在同一个
+          # workflow run 内必须唯一(不再允许追加), 而 unit 是 py3.11/3.12
+          # 双 cell —— 固定名会让后完成的那格报
+          # `409 Conflict: an artifact with this name already exists` 并让
+          # job 变红。名称必须带矩阵变量。
+          name: coverage-xml-py${{ matrix.python-version }}
           path: coverage.xml
           retention-days: 14
       - name: Upload to Codecov
@@ -170,8 +176,11 @@ jobs:
   # -------------------------------------------------------------------------
   integration:
     name: Integration & E2E (py${{ matrix.python-version }}, ${{ matrix.os }})
+    # 2026-12-03 审查修复: 此前条件是 `github.event_name == 'push'` ——
+    # 与上方 job 头注释「push to main」不符, 任意特性分支一推就会起 4 个
+    # 矩阵 job(每个都要装 torch 链)。现与注释、docs/ci-matrix.md 三方对齐。
     if: |
-      github.event_name == 'push' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.run_integration) ||
       startsWith(github.ref, 'refs/tags/')
@@ -207,42 +216,21 @@ jobs:
             pyproject.toml
             requirements.txt
             requirements-dev.txt
-      - name: Install ffmpeg + ffprobe (Ubuntu, static build)
-        # 同 unit job — apt 易卡死, 用 BtbN 静态构建
-        if: runner.os == 'Linux'
-        run: |
-          curl -fsSL --retry 3 -o /tmp/ffmpeg.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
-          mkdir -p /tmp/ffx
-          tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffx
-          sudo find /tmp/ffx -type f -name ffmpeg -exec install -m 0755 {} /usr/local/bin/ffmpeg \;
-          sudo find /tmp/ffx -type f -name ffprobe -exec install -m 0755 {} /usr/local/bin/ffprobe \;
-          ffmpeg -version | head -1
-      - name: Install ffmpeg + ffprobe (Windows, BtbN static build)
-        # CI 优化(2026-11-21): choco → BtbN 静态构建,与 Linux 同构 ——
-        # 数秒完成且去掉 choco 的偶发失败面(2026-10-02 复盘: 安装类步骤
-        # 是首推红灯最大来源)。
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\ffmpeg.zip" "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
-          Expand-Archive -Path "$env:RUNNER_TEMP\ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP\ffx" -Force
-          $bin = "$env:RUNNER_TEMP\ffbin"
-          New-Item -ItemType Directory -Force -Path $bin | Out-Null
-          Copy-Item (Get-ChildItem "$env:RUNNER_TEMP\ffx" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName "$bin\ffmpeg.exe"
-          Copy-Item (Get-ChildItem "$env:RUNNER_TEMP\ffx" -Recurse -Filter ffprobe.exe | Select-Object -First 1).FullName "$bin\ffprobe.exe"
-          Add-Content $env:GITHUB_PATH $bin
-          & "$bin\ffmpeg.exe" -version | Select-Object -First 1
+      # Linux / Windows 两套安装已合并到复合动作(见该 action 的注释)。
+      - uses: ./.github/actions/setup-ffmpeg
       - name: Install Python deps
         # P0-1(2026-11-22 CI 优化): 去掉 whisperx extra —— 无任何测试 import
         # whisperx(transcribers/whisperx.py:181 函数内懒加载;
         # test_imports.py:46-49 有未装降级逻辑), 而它经
         # pyannote→speechbrain→lightning 拉入 torch/CUDA 全链,
         # 曾让 integration deps 比 unit 多 ~1m40s。回归由 nightly(下方
-        # 条件步)与 tag/develop matrix 兜底(用户 2026-11-22 拍板)。
+        # 条件步)与 tag matrix 兜底(用户 2026-11-22 拍板)。
+        # 2026-12-03 审查修复: 同时去掉 ocr —— easyocr 自带 torch,
+        # 不摘掉就抵消了上面「躲开 torch」的全部收益。
         if: github.event_name != 'schedule'
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,ocr,web,faster-whisper,mcp]"
+          pip install -e ".[dev,web,faster-whisper,mcp]"
       - name: Install Python deps (nightly, whisperx backstop)
         # 用户拍板(2026-11-22): whisperx 回归由 nightly/tag matrix 兜底。
         # matrix job 装 whisperx; nightly cron 在此补装增量, 让夜间
@@ -250,7 +238,7 @@ jobs:
         if: github.event_name == 'schedule'
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,ocr,web,whisperx,faster-whisper,mcp]"
+          pip install -e ".[dev,web,whisperx,faster-whisper,mcp]"
       - name: Run integration tests (matrix-scoped selection)
         # 2026-11-22 CI 修复: Playwright chromium 四个步骤(cache/resolve/
         # install×2)整体移除 —— 证据链: integration 标记的 15 个 E2E 只调
@@ -267,15 +255,15 @@ jobs:
 
   # -------------------------------------------------------------------------
   # 4. matrix — full cross-platform, cross-version smoke (release-only)
-  #    Triggered on tag push (release gate) and on develop merges.
+  #    Triggered on tag push (release gate).
+  #    2026-12-03 审查: 移除 `refs/heads/develop` 条件 —— 该分支从未存在,
+  #    属死配置(见 test.yml 顶部 on.push.branches)。
   #    This is the heaviest job; the unit + integration jobs above
   #    gate every PR.
   # -------------------------------------------------------------------------
   matrix:
     name: Full matrix (py${{ matrix.python-version }}, ${{ matrix.os }})
-    if: |
-      startsWith(github.ref, 'refs/tags/') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -302,40 +290,15 @@ jobs:
             pyproject.toml
             requirements.txt
             requirements-dev.txt
-      - name: Install ffmpeg + ffprobe (Ubuntu, static build)
-        # 同 unit job — apt 易卡死, 用 BtbN 静态构建
-        if: runner.os == 'Linux'
-        run: |
-          curl -fsSL --retry 3 -o /tmp/ffmpeg.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
-          mkdir -p /tmp/ffx
-          tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffx
-          sudo find /tmp/ffx -type f -name ffmpeg -exec install -m 0755 {} /usr/local/bin/ffmpeg \;
-          sudo find /tmp/ffx -type f -name ffprobe -exec install -m 0755 {} /usr/local/bin/ffprobe \;
-          ffmpeg -version | head -1
-      - name: Install system ffmpeg (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ffmpeg
-      - name: Install ffmpeg + ffprobe (Windows, BtbN static build)
-        # CI 优化(2026-11-21): choco → BtbN 静态构建,与 Linux 同构 ——
-        # 数秒完成且去掉 choco 的偶发失败面(2026-10-02 复盘: 安装类步骤
-        # 是首推红灯最大来源)。
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\ffmpeg.zip" "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
-          Expand-Archive -Path "$env:RUNNER_TEMP\ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP\ffx" -Force
-          $bin = "$env:RUNNER_TEMP\ffbin"
-          New-Item -ItemType Directory -Force -Path $bin | Out-Null
-          Copy-Item (Get-ChildItem "$env:RUNNER_TEMP\ffx" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName "$bin\ffmpeg.exe"
-          Copy-Item (Get-ChildItem "$env:RUNNER_TEMP\ffx" -Recurse -Filter ffprobe.exe | Select-Object -First 1).FullName "$bin\ffprobe.exe"
-          Add-Content $env:GITHUB_PATH $bin
-          & "$bin\ffmpeg.exe" -version | Select-Object -First 1
+      # Linux / macOS / Windows 三套安装已合并到复合动作。
+      - uses: ./.github/actions/setup-ffmpeg
       - name: Install Python deps (incl. whisperx backstop)
         # 发布门禁深矩阵: whisperx extra 在此装回(用户 2026-11-22 拍板
         # "whisperx 回归由 nightly/tag matrix 兜底")。
+        # 2026-12-03: ocr 已摘除(见 unit job 说明), 与其它 job 保持一致。
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,ocr,web,whisperx,faster-whisper,mcp]"
+          pip install -e ".[dev,web,whisperx,faster-whisper,mcp]"
       - name: Run unit tests
         run: >-
           python -m pytest tests/
@@ -367,6 +330,10 @@ jobs:
       github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # 2026-12-03: 写权限只在这里声明 —— workflow 级已收窄为 contents: read。
+    permissions:
+      contents: read
+      issues: write
     steps:
       - name: Notify maintainer on cron failure
         # cron-fail-notify 范式(用户技能库): schedule 失败主动建/评 issue, 杜绝静默 fail。

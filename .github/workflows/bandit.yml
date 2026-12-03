@@ -21,12 +21,12 @@ name: bandit
 
 on:
   push:
-    branches: [main, master, develop]
+    branches: [main]
     paths:
       - "mediascribe/**"
       - ".github/workflows/bandit.yml"
   pull_request:
-    branches: [main, master, develop]
+    branches: [main]
     paths:
       - "mediascribe/**"
       - ".github/workflows/bandit.yml"
@@ -41,10 +41,14 @@ permissions:
   issues: write
 
 # P2-8(2026-11-22 CI 优化): bandit.yml 此前无并发组 —— 每次 push 都会
-# 排一个 ~30s 的 run。加组后同分支连推只跑最新(周 cron 不受影响)。
+# 排一个 ~30s 的 run。加组后同分支连推只跑最新。
+# 2026-12-03 审查修复: group 必须带上 event_name —— 此前 cron 与 push(main)
+# 同属 `bandit-refs/heads/main`, 周扫描会被并发的 push run **取消**; 而
+# cancelled 不会触发 failure(), cron-failure 通知永远不出声, 等于每周
+# 安全扫描可以被静默吃掉。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   bandit:

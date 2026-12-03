@@ -2,7 +2,7 @@
 #
 # Keeps the project's runtime + dev dependencies up-to-date by opening
 # weekly PRs against `main`.  The PRs trigger the existing ``test.yml``
-# pipeline — lint + unit + coverage on Python 3.11 / ubuntu-latest —
+# pipeline — lint + unit (py3.11 / py3.12 on ubuntu-latest, with coverage) —
 # while the nightly cron and tag pushes extend coverage to the full
 # 3.11–3.13 × Linux/macOS/Windows matrix before a release.
 #
@@ -88,7 +88,8 @@ updates:
           - "version-update:semver-patch"
 
   # ------------------------------------------------------------------
-  # Docker — base image bumps for the web/Dockerfile workflow
+  # Docker — base image bumps for the Web UI image (Dockerfile at repo root).
+  # 2026-12-03: docker.yml 现在会构建该镜像, 所以这里的 PR 有真实校验路径。
   # ------------------------------------------------------------------
   - package-ecosystem: "docker"
     directory: "/"

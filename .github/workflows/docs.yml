@@ -6,6 +6,18 @@ on:
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
+      - 'requirements-docs.txt'
+      - '.github/workflows/docs.yml'
+  # 2026-12-03 审查修复: 此前只在 push(main) 触发 —— 一个「新增页面忘了加
+  # mkdocs.yml nav」的 PR 能顺利合并, 直到 main 上部署失败才暴露。PR 阶段
+  # 只 build 不 deploy(见 deploy job 的 if)。
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'docs/**'
+      - 'mkdocs.yml'
+      - 'requirements-docs.txt'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:
@@ -13,9 +25,11 @@ permissions:
   pages: write
   id-token: write
 
-# Avoid two deploys racing; cancel the in-flight one
+# Serialise deploys (never cancel one mid-flight: a half-published Pages
+# artifact is worse than a queued one). PR builds get their own group so they
+# never queue behind a deploy.
 concurrency:
-  group: pages
+  group: pages-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -29,16 +43,23 @@ jobs:
       with:
         python-version: '3.11'
         cache: 'pip'
+        # 缓存键必须覆盖真正的依赖清单, 否则改了 requirements-docs.txt
+        # 仍命中旧缓存(setup-python 默认只认 requirements.txt / pyproject.toml)。
+        cache-dependency-path: requirements-docs.txt
     - name: Install deps
       # P2-7(2026-11-22 CI 优化): 删掉 `pip install -e ".[dev]"` ——
       # mkdocs.yml 只用 material/pymdownx(无 mkdocstrings), 文档构建
       # 不需要安装 mediascribe 包及其 ~40 个核心依赖。
+      # 2026-12-03 审查修复: 改为引用 requirements-docs.txt —— 此前三个
+      # 包全无版本约束, material 大版本一升就会让 --strict 整体变红。
       run: |
         python -m pip install --upgrade pip
-        pip install mkdocs mkdocs-material mkdocs-autorefs
+        pip install -r requirements-docs.txt
     - name: Build
       run: mkdocs build --strict
     - name: Upload artifact
+      # PR 只验证 --strict 能过, 不需要产出 Pages 制品。
+      if: github.event_name != 'pull_request'
       uses: actions/upload-pages-artifact@v3
       with:
         path: site
@@ -46,6 +67,9 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
+    # PR runs only validate the strict build; never publish from a PR
+    # (forks get no write token, and a PR preview is not a site deploy).
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment:
