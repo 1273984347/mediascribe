@@ -178,6 +178,12 @@ def test_bash_wrapper_exists_and_parses():
                 ["bash", "--version"],
                 capture_output=True,
                 text=True,
+                # 2026-12-03: Windows 上 `bash` 可能是 WSL 启动器 —— 没有装发行版
+                # 时它按系统代码页(简中为 GBK)输出错误信息，`text=True` 默认用
+                # UTF-8 解码会抛 UnicodeDecodeError，把「该跳过」变成「该失败」。
+                # errors="replace" 让探测退化成一个可判断的返回值。
+                encoding="utf-8",
+                errors="replace",
                 timeout=3,
             )
         except (subprocess.TimeoutExpired, OSError):
@@ -193,6 +199,8 @@ def test_bash_wrapper_exists_and_parses():
             ["bash", "-n", sh.name],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             cwd=str(SCRIPTS),
         )

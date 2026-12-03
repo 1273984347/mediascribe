@@ -123,6 +123,21 @@ _SNAPSHOT_COLUMNS = {
 
 _DEFAULT_HISTORY_SECONDS = 7 * 24 * 3600
 
+# 瞬时 SQLite 错误指纹(小写子串匹配)。见 ``JobStore._write_conn``:
+# 并发首次进入 WAL 时落败的连接会以只读身份持有库, 报 readonly 而非 busy。
+_TRANSIENT_SQLITE_ERRORS = (
+    "database is locked",
+    "database table is locked",
+    "attempt to write a readonly database",
+)
+_WRITE_RETRIES = 4
+_WRITE_RETRY_BACKOFF = 0.02
+
+
+def _is_transient_sqlite_error(exc: sqlite3.OperationalError) -> bool:
+    message = str(exc).lower()
+    return any(marker in message for marker in _TRANSIENT_SQLITE_ERRORS)
+
 
 class JobStore:
     """任务生命周期的 SQLite 持久层(线程安全,短连接)。
@@ -179,6 +194,17 @@ class JobStore:
     # ------------------------------------------------------------------
     # 连接管理
     # ------------------------------------------------------------------
+    def _open(self, *, create: bool = False) -> sqlite3.Connection:
+        """按需打开一条新连接(不探测,不重试)。"""
+        if create:
+            conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
+        else:
+            conn = sqlite3.connect(
+                f"{self._db_path.as_uri()}?mode=rw", uri=True, check_same_thread=False
+            )
+        conn.row_factory = sqlite3.Row
+        return conn
+
     @contextmanager
     def _conn(self, *, create: bool = False) -> Iterator[sqlite3.Connection]:
         """短连接 contextmanager:进出即开/关。
@@ -189,21 +215,56 @@ class JobStore:
         ``create=False``(默认)以 ``mode=rw`` 打开:**库文件不存在时连接
         失败而不是重建** —— worker 线程的终态写若与测试/停机的 workspace
         清理赛跑,只会安静失败,不会在删除中的目录里把文件重新造出来
-        (否则 ``TemporaryDirectory`` 清理撞 ``WinError 32``)。调用方对
-        连接失败自行容错(所有写路径都包了 try/except)。
+        (否则 ``TemporaryDirectory`` 清理撞 ``WinError 32``)。
         """
-        if create:
-            target = str(self._db_path)
-            conn = sqlite3.connect(target, check_same_thread=False)
-        else:
-            conn = sqlite3.connect(
-                f"{self._db_path.as_uri()}?mode=rw", uri=True, check_same_thread=False
-            )
-        conn.row_factory = sqlite3.Row
+        conn = self._open(create=create)
         try:
             yield conn
         finally:
             conn.close()
+
+    @contextmanager
+    def _write_conn(self) -> Iterator[sqlite3.Connection]:
+        """写路径连接:开连接时就**探测可写性**,失败则换新连接重试。
+
+        为什么需要:``self._lock`` 只是**实例级**锁。两个 ``JobStore`` 指向同
+        一个库时(多 worker、或测试里的双实例),真正串行的是 SQLite 自己的锁;
+        而并发首次进入 WAL 时,落败的那条连接会被 SQLite 以只读身份持有,
+        随后的 ``BEGIN IMMEDIATE`` 直接抛
+        ``attempt to write a readonly database``(Windows 稳定复现,2026-12-03)。
+        这是 SQLite 在「最后一个连接关闭时删除 -wal」与「另一个连接正在打开
+        同一个 -wal」之间的竞态,属瞬时状态:换一条新连接立刻成功(实测
+        20 轮 0 失败),而 ``PRAGMA busy_timeout`` 对它无效 —— 它不是
+        SQLITE_BUSY。
+
+        探测语句刻意选 ``BEGIN IMMEDIATE`` + ``ROLLBACK``:与写路径的第一条
+        语句完全一致,探测通过即证明后续写入不会被同一状态挡住。代价是每次
+        写多一次加锁/放锁,对「每批几十次写」的量级可忽略;反而在真竞争时
+        能更早拿到锁,而不是做到一半才失败。
+
+        重试**有界**(4 次,总退避 ~0.2s):真正的只读磁盘等持久错误仍会原样
+        抛出,不会被吞掉。
+        """
+        last: Optional[sqlite3.OperationalError] = None
+        for attempt in range(_WRITE_RETRIES):
+            conn = self._open()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("ROLLBACK")
+            except sqlite3.OperationalError as exc:
+                conn.close()
+                if not _is_transient_sqlite_error(exc):
+                    raise
+                last = exc
+                time.sleep(_WRITE_RETRY_BACKOFF * (attempt + 1))
+                continue
+            try:
+                yield conn
+            finally:
+                conn.close()
+            return
+        assert last is not None  # 循环至少执行一次, 且必走 raise/return
+        raise last
 
     # ------------------------------------------------------------------
     # 写路径
@@ -211,7 +272,7 @@ class JobStore:
     def upsert(self, job_id: str, url: str, *, out_path: Optional[str] = None) -> None:
         """任务创建时登记(或覆盖更新现有行的时间戳)。"""
         now = time.time()
-        with self._lock, self._conn() as conn:
+        with self._lock, self._write_conn() as conn:
             conn.execute(
                 """
                 INSERT INTO jobs (job_id, url, out_path, created_at, updated_at)
@@ -234,7 +295,7 @@ class JobStore:
     ) -> bool:
         """Atomically append an event and apply its job and segment projections."""
         payload = event.encoded_payload()
-        with self._lock, self._conn() as conn:
+        with self._lock, self._write_conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT job_id, attempt_id, type, payload_json FROM job_events WHERE event_id = ?",
@@ -427,7 +488,7 @@ class JobStore:
     ) -> None:
         """Write legacy terminal columns; JobControl owns event-sourced transitions."""
         now = time.time()
-        with self._lock, self._conn() as conn:
+        with self._lock, self._write_conn() as conn:
             conn.execute(
                 """
                 UPDATE jobs SET
@@ -463,7 +524,7 @@ class JobStore:
 
     def delete_segments(self, job_id: str) -> int:
         """Delete a job's segment projection while retaining its snapshot and events."""
-        with self._lock, self._conn() as conn:
+        with self._lock, self._write_conn() as conn:
             cursor = conn.execute("DELETE FROM job_segments WHERE job_id = ?", (job_id,))
             conn.commit()
             return max(0, cursor.rowcount)
@@ -472,7 +533,7 @@ class JobStore:
         """Delete expired terminal jobs and their event/segment rows atomically."""
         window = self._history_seconds if seconds is None else seconds
         cutoff = time.time() - window
-        with self._lock, self._conn() as conn:
+        with self._lock, self._write_conn() as conn:
             rows = conn.execute(
                 "SELECT job_id FROM jobs WHERE finished = 1 AND updated_at < ?",
                 (cutoff,),
