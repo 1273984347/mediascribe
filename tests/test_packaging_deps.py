@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from packaging.requirements import Requirement
+
 ROOT = Path(__file__).parent.parent
 
 _PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
@@ -27,6 +29,14 @@ def test_whisperx_floor_is_official_388():
     extras = _PYPROJECT["project"]["optional-dependencies"]
     whisperx_specs = [spec for spec in extras["whisperx"] if spec.startswith("whisperx")]
     assert whisperx_specs == ["whisperx>=3.8.6,<4"]
+
+
+def test_whisperx_extra_accepts_pyannote_4_required_by_whisperx_388():
+    extras = _PYPROJECT["project"]["optional-dependencies"]
+    pyannote_spec = next(
+        Requirement(spec) for spec in extras["whisperx"] if spec.startswith("pyannote.audio")
+    )
+    assert pyannote_spec.specifier.contains("4.0.0")
 
 
 class TestEngineStackIsOptional(unittest.TestCase):
