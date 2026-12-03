@@ -26,13 +26,19 @@ URL parsing and **do not install Playwright Chromium** — the four Playwright
 steps were removed on 2026-11-22 once it was established that no
 `integration`-marked test opens a browser. WhisperX is installed only for
 nightly and tag coverage; the other cells deliberately skip it because
-`pyannote → speechbrain → lightning` pulls the whole torch chain and cost
-~1m40s per job.
+`pyannote → speechbrain → lightning` added ~1m40s per job (torch itself is
+already present through the `ocr` extra).
 
-Neither `unit` nor `integration` installs the `ocr` extra: every OCR test
-runs through `patch.dict(sys.modules, {...: None})` degradation paths, so no
-real engine is needed — and `easyocr` would drag `torch` back in, undoing the
-WhisperX saving above.
+Every test job installs the `ocr` extra. Only the OCR-specific cases
+degrade through `patch.dict(sys.modules, {...: None})`, but `easyocr` also
+brings in `torch`, which several whisper cache tests rely on directly —
+`_get_cached_model()` checks `torch is None` before using the fake module
+passed by the test. Removing `ocr` made both unit cells fail with
+`ModuleNotFoundError: No module named 'torch'` on 2026-12-03.
+
+WhisperX is still omitted from the normal cells: what that removal saves is
+the `pyannote → speechbrain → lightning` chain (~1m40s per job), not torch
+itself, since `ocr` already supplies it.
 
 ffmpeg/ffprobe installation lives in exactly one place:
 `.github/actions/setup-ffmpeg` (BtbN static builds on Linux and Windows,

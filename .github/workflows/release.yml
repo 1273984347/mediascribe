@@ -118,9 +118,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: 'pip'
-      # 2026-12-03: 去掉 ocr extra —— 全部 OCR 用例走 patch.dict(sys.modules)
-      # 降级路径, 不需要真实引擎; 而 easyocr 会拉 torch+torchvision。
-      - run: pip install -e ".[dev,web,faster-whisper,mcp]"
+      # ocr 保留: 与 test.yml 的 unit 选择一致 —— easyocr 带来的 torch
+      # 是若干 whisper 缓存用例的硬依赖。
+      - run: pip install -e ".[dev,ocr,web,faster-whisper,mcp]"
       - name: pytest (unit selection, mirrors test.yml)
         # 与 test.yml unit job 同参: 显式 ignore 掉真实 URL E2E 文件,
         # 不只依赖模块级 marker 在 collection 阶段被筛掉。

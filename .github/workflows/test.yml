@@ -112,7 +112,11 @@ jobs:
       # 实测 82-183s; uv sync 热轮实测 ubuntu 379-451s 且 "Post Install uv"
       # 0s —— 疑似免费档 10GB 缓存配额驱逐导致 uv 缓存未恢复。pip+cache
       # 是被 7/7 命中验证过的路径, 回退之; uv 仅保留在 lint job(实测 4×)。
-      # 2026-12-03: ocr extra 摘除后本 job 已不含 torch, 但缓存路径不变。
+      # 2026-12-03: 保留 ocr extra —— easyocr 会把 torch 带进来, 而
+      # test_benchmark_transcribers / test_main / test_model_cache_lru 里的
+      # whisper 缓存用例直接依赖 torch(它们传的是 fake module, 但
+      # _get_cached_model 开头会检查 torch is None)。摘掉 ocr 会让 CI 的
+      # 两个 unit cell 以 ModuleNotFoundError 红掉。
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -125,15 +129,14 @@ jobs:
       # 各抄一份, 已经漂移(release.yml 那份还停在 apt)。
       - uses: ./.github/actions/setup-ffmpeg
       - name: Install Python deps
-        # 2026-12-03 审查修复: 去掉 ocr extra。全部 OCR 用例都走
-        # patch.dict(sys.modules, {"paddleocr": None, ...}) 的降级路径
-        # (tests/test_bilingual_and_ocr.py、tests/test_performance_optimisations.py),
-        # 不需要真实引擎; 而 easyocr 会拉 torch+torchvision、paddleocr 会拉
-        # paddlepaddle —— 装了它, 下面 P0-1「去掉 whisperx 以躲开 torch」
-        # 的优化就白做了。
+        # 2026-12-03 复核修正: ocr extra 必须保留 —— 虽然 OCR 用例本身走
+        # patch.dict(sys.modules, {...: None}) 降级路径, 但 easyocr 顺带提供
+        # 的 torch 是 whisper 缓存用例的硬依赖(见上面 unit job 的说明)。
+        # 去掉 whisperx 省下的是 pyannote→speechbrain→lightning 那条链,
+        # 不是 torch 本身 —— 原注释把收益说大了。
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,web,faster-whisper,mcp]"
+          pip install -e ".[dev,ocr,web,faster-whisper,mcp]"
       - name: Run unit tests (with coverage)
         # YAML 折叠标量(>)把多行折成一行 — Windows pwsh 不认 ``\`` 续行,
         # 之前尾随的 ``\`` 被当成独立参数(= 盘根目录)让 pytest 扫全盘。
@@ -225,12 +228,13 @@ jobs:
         # pyannote→speechbrain→lightning 拉入 torch/CUDA 全链,
         # 曾让 integration deps 比 unit 多 ~1m40s。回归由 nightly(下方
         # 条件步)与 tag matrix 兜底(用户 2026-11-22 拍板)。
-        # 2026-12-03 审查修复: 同时去掉 ocr —— easyocr 自带 torch,
-        # 不摘掉就抵消了上面「躲开 torch」的全部收益。
+        # 2026-12-03 复核: ocr 保留 —— easyocr 带来的 torch 是 whisper
+        # 缓存相关用例的硬依赖(见 unit job 说明); 去掉 whisperx 省的是
+        # pyannote/speechbrain/lightning 链, 不是 torch。
         if: github.event_name != 'schedule'
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,web,faster-whisper,mcp]"
+          pip install -e ".[dev,ocr,web,faster-whisper,mcp]"
       - name: Install Python deps (nightly, whisperx backstop)
         # 用户拍板(2026-11-22): whisperx 回归由 nightly/tag matrix 兜底。
         # matrix job 装 whisperx; nightly cron 在此补装增量, 让夜间
@@ -238,7 +242,7 @@ jobs:
         if: github.event_name == 'schedule'
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,web,whisperx,faster-whisper,mcp]"
+          pip install -e ".[dev,ocr,web,whisperx,faster-whisper,mcp]"
       - name: Run integration tests (matrix-scoped selection)
         # 2026-11-22 CI 修复: Playwright chromium 四个步骤(cache/resolve/
         # install×2)整体移除 —— 证据链: integration 标记的 15 个 E2E 只调
@@ -295,10 +299,10 @@ jobs:
       - name: Install Python deps (incl. whisperx backstop)
         # 发布门禁深矩阵: whisperx extra 在此装回(用户 2026-11-22 拍板
         # "whisperx 回归由 nightly/tag matrix 兜底")。
-        # 2026-12-03: ocr 已摘除(见 unit job 说明), 与其它 job 保持一致。
+        # 与其它 job 保持一致: ocr 保留(easyocr → torch, 单测硬依赖)。
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,web,whisperx,faster-whisper,mcp]"
+          pip install -e ".[dev,ocr,web,whisperx,faster-whisper,mcp]"
       - name: Run unit tests
         run: >-
           python -m pytest tests/
