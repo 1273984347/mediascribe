@@ -52,7 +52,7 @@ RUN groupadd --system --gid 1000 mediascribe && \
     useradd  --system --uid 1000 --gid mediascribe \
              --home-dir /workspace --shell /usr/sbin/nologin \
              --comment "mediascribe service account" mediascribe && \
-    mkdir -p /workspace && \
+    mkdir -p /workspace /app && \
     chown -R mediascribe:mediascribe /workspace /app
 WORKDIR /app
 ENV MEDIASCRIBE_WORKSPACE=/workspace
