@@ -108,9 +108,13 @@ def raise_for_status_classified(response: Any) -> None:
         response.raise_for_status()
     except requests.HTTPError as exc:
         status: Optional[int] = None
-        if getattr(exc, "response", None) is not None:
+        # Bind the attribute once: mypy narrows the local variable, but a
+        # second `exc.response` access after `getattr(...) is not None` is
+        # still `Response | None` under requests type stubs (union-attr).
+        response = getattr(exc, "response", None)
+        if response is not None:
             try:
-                status = int(exc.response.status_code)
+                status = int(response.status_code)
             except (TypeError, ValueError):  # pragma: no cover - defensive
                 status = None
         raise DownloadError(classify_status(status), str(exc), status=status) from exc
