@@ -1,0 +1,43 @@
+# Docker build context exclusions.
+#
+# 2026-12-03 新增: 此前没有 .dockerignore —— 本地构建会把 output/、
+# models/、site/、archive/ 这些数 GB 的产物一并传给 daemon, 构建上下文
+# 传输本身就成了瓶颈(而这些目录 Dockerfile 一个都不需要)。
+#
+# 规则只排除「Dockerfile 从不 COPY」的路径。Dockerfile 实际需要的是:
+# pyproject.toml / README.md / LICENSE / mediascribe/ / scripts/ / examples/
+# 新增 COPY 前请先确认这里没有把它排除掉。
+
+# VCS / CI
+.git
+.gitignore
+.github
+
+# 本地产物(见 AGENTS.md 硬性规则 1、2)
+/output
+/archive
+/models
+/site
+/web-workspace
+/build
+/dist
+*.egg-info
+
+# Python 缓存
+**/__pycache__
+**/*.pyc
+
+# 开发期目录: 镜像里不需要
+/docs
+/tests
+/extension
+/.venv
+/venv
+/node_modules
+
+# 凭据与本地配置: 绝不进镜像
+*.cookies
+cookies.txt
+/.env
+/my_config.json
+/config.json

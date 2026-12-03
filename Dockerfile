@@ -20,6 +20,12 @@ WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY mediascribe ./mediascribe
 COPY scripts ./scripts
+# 2026-12-03 修复: pyproject 的 [tool.setuptools] packages 显式列了
+# "examples" / "examples.plugins", 而这里此前不 COPY —— 构建阶段直接
+# `error: package directory 'examples' does not exist`, 即
+# `docker compose up --build` 从来跑不通。examples/ 是随包分发的插件
+# 参考实现, 与 wheel 内容保持一致。
+COPY examples ./examples
 # --no-cache-dir keeps the build context small; PIP_NO_CACHE_DIR=1 above
 # also stops pip from keeping a local cache inside the layer.
 RUN pip install --prefix=/install --no-cache-dir ".[web,ocr,whisper]"
