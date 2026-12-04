@@ -185,6 +185,21 @@ def _wait_store_terminal(app_obj, job_ids, timeout: float = 5.0) -> None:
     assert not pending, f"jobs not terminal in job store: {pending}"
 
 
+def _shutdown_app(app_obj) -> None:
+    """Release every SQLite/executor handle before the tmp dir is cleaned.
+
+    A job reaching its terminal store row does not mean the worker thread has
+    returned its connection, and the app-level ``job_store`` connection stays
+    open regardless. On Windows, ``TemporaryDirectory`` cleanup then trips
+    ``WinError 32`` (process cannot access jobs.sqlite3) — observed once on a
+    slow CI runner (2026-12-04, py3.11 windows integration cell) while the
+    same test passed 10/10 locally. Shut the executor down (waits for worker
+    threads), then close the store, before leaving the tmp context.
+    """
+    app_obj.state.job_executor.shutdown(wait=True, cancel_futures=True)
+    app_obj.state.job_store.close()
+
+
 # ---------------------------------------------------------------------------
 # Task 3a — /api/health shape (cached + version bump)
 # ---------------------------------------------------------------------------
@@ -240,6 +255,7 @@ class TestSubmitJobs(unittest.TestCase):
                 self.assertTrue(job["result"].startswith("/api/jobs/"))
                 self.assertIn(job["job_id"], job["ws"])
             _wait_store_terminal(app_obj, [j["job_id"] for j in data["jobs"]])
+            _shutdown_app(app_obj)
 
     def test_empty_urls_rejected(self):
         with tempfile.TemporaryDirectory() as td:
@@ -276,6 +292,7 @@ class TestSubmitJobs(unittest.TestCase):
             self.assertEqual(data["requested"], 3)
             self.assertEqual(data["unique"], 2)
             _wait_store_terminal(app_obj, [j["job_id"] for j in data["jobs"]])
+            _shutdown_app(app_obj)
 
     def test_result_returns_markdown_after_finish(self):
         """After the background runner completes, /result returns the markdown."""
@@ -308,6 +325,7 @@ class TestSubmitJobs(unittest.TestCase):
             self.assertTrue(data["artifact"]["name"].endswith(".md"))
             self.assertIn("/artifact", data["artifact"]["url"])
             _wait_store_terminal(app_obj, [job_id])
+            _shutdown_app(app_obj)
 
     def test_result_404_for_unknown_job(self):
         with tempfile.TemporaryDirectory() as td:
@@ -399,7 +417,7 @@ class TestCancelJob(unittest.TestCase):
                 "cancel_job must invoke AsyncPipeline.cancel_one(url) with the "
                 "submitted URL (per-URL cancel, P0-2)",
             )
-            app_obj.state.job_executor.shutdown(wait=True, cancel_futures=True)
+            _shutdown_app(app_obj)
 
 
 # ---------------------------------------------------------------------------
@@ -456,7 +474,7 @@ class TestWsCancelMessage(unittest.TestCase):
                             break
                         time.sleep(0.05)
                     self.assertTrue(job.finished, "worker must acknowledge cancellation")
-                    client.app.state.job_executor.shutdown(wait=True, cancel_futures=True)
+                    _shutdown_app(client.app)
                     client.close()
             except Exception as exc:
                 # Some TestClient versions close the WS hard on cancel;
