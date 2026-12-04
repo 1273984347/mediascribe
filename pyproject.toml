@@ -117,10 +117,12 @@ llm = [
 ]
 # Web UI (FastAPI + uvicorn, served via ``uvicorn mediascribe.web.app:app``)
 web = [
-    # 上界: 0.160 起的 native telemetry 在 TestClient 关闭时按多参数签名调
-    # get_logger, 打挂全部基于 TestClient 的测试(2026-12-05 CI 实锤
-    # 0.165.1 红, 0.159.1 绿); 上游恢复兼容后放宽。
-    "fastapi>=0.110.0,<0.160",
+    "fastapi>=0.110.0",
+    # 钉 opentelemetry-api 而非 fastapi: fastapi 0.159.1 的 native telemetry
+    # 按 (name, version, provider, schema_url=...) 调 otel 的 _logs.get_logger,
+    # 而 otel 1.46.0 移除了该实现(CI 实锤 TestClient 全挂, 1.45.3 绿)。
+    # otel 是 fastapi 的直接依赖(无约束), 这里代为收窄; 任一上游修复后放宽。
+    "opentelemetry-api>=1.34.0,<1.46",
     "uvicorn>=0.27.0",
     "pydantic>=2.6.0",
 ]

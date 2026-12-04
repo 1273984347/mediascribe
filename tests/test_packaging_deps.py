@@ -39,16 +39,22 @@ def test_whisperx_extra_accepts_pyannote_4_required_by_whisperx_388():
     assert pyannote_spec.specifier.contains("4.0.0")
 
 
-def test_fastapi_is_bounded_below_the_native_telemetry_release():
-    """2026-12-05 CI: fastapi 0.165.1 introduced native telemetry whose ASGI
-    wrapper calls ``get_logger(...)`` with a multi-arg signature, breaking
-    every TestClient-based test at app shutdown (0.159.1 is verified green
-    locally). The web extra must pin the known-good range until upstream
-    behaviour is compatible again."""
+def test_opentelemetry_is_bounded_below_the_get_logger_removal():
+    """2026-12-05 CI: opentelemetry-api 1.46.0 removed the ``_logs.get_logger``
+    implementation, while fastapi's native telemetry (a direct dep with no
+    constraint of its own) calls it with (name, version, provider,
+    schema_url=...). Every TestClient-based test died at app shutdown on the
+    runners; 1.45.3 is verified green locally. The web extra re-bounds the
+    transitive dependency; the fastapi floor itself stays unbounded (the
+    earlier fastapi<0.160 pin was a misdiagnosis)."""
     extras = _PYPROJECT["project"]["optional-dependencies"]
     fastapi_spec = next(Requirement(spec) for spec in extras["web"] if spec.startswith("fastapi"))
-    assert fastapi_spec.specifier.contains("0.159.1")
-    assert not fastapi_spec.specifier.contains("0.165.1")
+    assert "==" not in str(fastapi_spec.specifier) or fastapi_spec.specifier.contains("0.165.1")
+    otel_spec = next(
+        Requirement(spec) for spec in extras["web"] if spec.startswith("opentelemetry-api")
+    )
+    assert otel_spec.specifier.contains("1.45.3")
+    assert not otel_spec.specifier.contains("1.46.0")
 
 
 class TestEngineStackIsOptional(unittest.TestCase):
