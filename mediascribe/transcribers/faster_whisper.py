@@ -243,6 +243,20 @@ def clear_model_cache() -> None:
     unregister_family("faster-whisper")
 
 
+def _word_to_dict(word: Any) -> dict[str, Any]:
+    """Normalize a word entry (dict or faster-whisper ``Word`` namedtuple)."""
+    if isinstance(word, dict):
+        return dict(word)
+    as_dict = getattr(word, "_asdict", None)
+    if callable(as_dict):
+        return dict(as_dict())
+    return {
+        "word": getattr(word, "word", ""),
+        "start": getattr(word, "start", None),
+        "end": getattr(word, "end", None),
+    }
+
+
 class FasterWhisperTranscriber(Transcriber):
     """faster-whisper 转录器。
 
@@ -345,6 +359,10 @@ class FasterWhisperTranscriber(Transcriber):
             "vad_filter": self.vad_filter,
             "vad_parameters": {"min_silence_duration_ms": 500},
         }
+        if checkpoint_session is not None:
+            # 持久会话路径要求词级时间轴: merge 按 cursor 做几何去重(设计 4.2
+            # "时间与边界文本"), 相邻段重叠不再依赖脆弱的文本匹配。
+            transcribe_kwargs["word_timestamps"] = True
         if temperature is not None:
             transcribe_kwargs["temperature"] = temperature
         if resume_start is not None:
@@ -362,6 +380,10 @@ class FasterWhisperTranscriber(Transcriber):
                 "start": seg.start,
                 "end": seg.end,
             }
+            if checkpoint_session is not None:
+                seg_words = getattr(seg, "words", None)
+                if seg_words:
+                    seg_dict["words"] = [_word_to_dict(word) for word in seg_words]
             accepted = (
                 checkpoint_session.accept(seg_dict) if checkpoint_session is not None else seg_dict
             )

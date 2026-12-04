@@ -168,6 +168,79 @@ class TestTailGuardIntegration(unittest.TestCase):
         ):
             tr.transcribe("fake.wav", language="zh", segment_cb=fail)
 
+    def test_checkpoint_session_requests_word_timestamps_and_forwards_words(self):
+        """2026-12-04 gate first run exposed that segment-mode resume merged
+        boundary text blindly: a freshly re-decoded segment whose start sits a
+        little before the cursor (ASR neighbour-segment timestamp overlap) was
+        misread as a straddled segment and fail-closed. The transcriber must
+        request word timestamps on the checkpoint path and forward the word
+        timeline so the merger can dedup by time instead of guessing text."""
+        from mediascribe.checkpoint import (
+            CheckpointCapability,
+            CheckpointCursor,
+            CheckpointSession,
+        )
+
+        seg = _FakeSeg("前缀 后续", 38.5, 41.0)
+        seg.words = [
+            {"word": "前缀", "start": 38.6, "end": 39.6},
+            {"word": "后续", "start": 39.8, "end": 40.9},
+        ]
+        model = _FakeModel([[seg]])
+        tr = _make_transcriber(model)
+        session = CheckpointSession(
+            capability=CheckpointCapability("faster-whisper", "segment"),
+            prior_segments=[{"text": "已提交", "start": 0.0, "end": 39.7}],
+            cursor=CheckpointCursor("segment", 0.0, 39.7, "已提交"),
+            segment_cb=lambda segment: None,
+        )
+
+        tr.transcribe("fake.wav", language="zh", checkpoint_session=session)
+
+        self.assertIs(model.kwargs_log[0]["word_timestamps"], True)
+        committed = [s for s in session.segments if s.get("text") == "后续"]
+        self.assertEqual(len(committed), 1)
+        self.assertEqual(committed[0]["words"][0]["word"], "后续")
+
+    def test_checkpoint_words_accept_namedtuple_word_entries(self):
+        """2026-12-05 gate re-run: real faster-whisper emits ``Word`` named
+        tuples on each segment, not dicts. The transcriber must normalize
+        them before the checkpoint session sees them."""
+        from collections import namedtuple
+
+        from mediascribe.checkpoint import (
+            CheckpointCapability,
+            CheckpointCursor,
+            CheckpointSession,
+        )
+
+        FakeWord = namedtuple("Word", ["word", "start", "end", "probability"])
+        seg = _FakeSeg("前缀 后续", 38.5, 41.0)
+        seg.words = [
+            FakeWord("前缀", 38.6, 39.6, 0.9),
+            FakeWord("后续", 39.8, 40.9, 0.9),
+        ]
+        model = _FakeModel([[seg]])
+        tr = _make_transcriber(model)
+        session = CheckpointSession(
+            capability=CheckpointCapability("faster-whisper", "segment"),
+            prior_segments=[{"text": "已提交", "start": 0.0, "end": 39.7}],
+            cursor=CheckpointCursor("segment", 0.0, 39.7, "已提交"),
+            segment_cb=lambda segment: None,
+        )
+
+        tr.transcribe("fake.wav", language="zh", checkpoint_session=session)
+
+        committed = [s for s in session.segments if s.get("text") == "后续"]
+        self.assertEqual(len(committed), 1)
+        self.assertEqual(committed[0]["words"][0]["word"], "后续")
+
+    def test_non_checkpoint_transcribe_does_not_request_word_timestamps(self):
+        model = _FakeModel([[_FakeSeg("one", 0.0, 1.0)]])
+        tr = _make_transcriber(model)
+        tr.transcribe("fake.wav", language="zh")
+        self.assertNotIn("word_timestamps", model.kwargs_log[0])
+
     def test_checkpoint_session_accepts_only_deduplicated_suffix(self):
         from mediascribe.checkpoint import (
             CheckpointCapability,

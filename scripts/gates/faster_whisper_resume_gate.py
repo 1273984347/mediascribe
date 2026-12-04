@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -75,7 +76,11 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
 
 
 def worker_environment(run_dir: Path, model_cache: Path | None = None) -> dict[str, str]:
-    """Build an offline, isolated environment for original and resume workers."""
+    """Build an offline, isolated environment for original and resume workers.
+
+    ``PYTHONUNBUFFERED`` keeps worker stdout alive in the log file even when
+    the gate terminates a worker mid-flight (block buffering would otherwise
+    lose the whole interrupt timeline with the process)."""
     run_dir = Path(run_dir).resolve()
     model_cache = (
         Path(model_cache).resolve()
@@ -93,6 +98,7 @@ def worker_environment(run_dir: Path, model_cache: Path | None = None) -> dict[s
             "PYTHONPATH": os.pathsep.join(
                 part for part in (str(REPO_ROOT), env.get("PYTHONPATH", "")) if part
             ),
+            "PYTHONUNBUFFERED": "1",
             "HOME": str(home),
             "USERPROFILE": str(home),
             "LOCALAPPDATA": str(app_data),
@@ -264,7 +270,11 @@ def recover_interrupted_job(db_path: Path, job_id: str | None = None) -> dict[st
 
 
 def _normalize_text(text: str) -> str:
-    return " ".join(str(text).split())
+    # Whitespace-insensitive comparison: real zh Markdown renders segment
+    # boundaries without spaces while the durable prefix is rebuilt from
+    # segment texts joined by spaces, so folding (not removing) whitespace
+    # fail-closed every real resume. Compare content only.
+    return re.sub(r"\s+", "", str(text))
 
 
 def _artifact_body(markdown: str) -> str:

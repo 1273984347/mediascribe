@@ -317,6 +317,38 @@ class TestTranscribeStage(unittest.TestCase):
         self.assertEqual(decoded[0]["vad_filter"], False)
         self.assertEqual(decoded[0]["language"], "zh")
 
+    def test_decode_payload_records_word_timestamps_for_segment_checkpoints(self):
+        """2026-12-04 gate first run: word-level geometric boundary dedup needs
+        word timestamps. The decode payload must record the flag truthfully
+        (segment-mode checkpoint only) so resume identity validation sees the
+        same decode inputs."""
+        from mediascribe.checkpoint import capability_for
+
+        transcriber = _fake_transcriber()
+        transcriber.checkpoint_capability.return_value = capability_for("faster-whisper")
+        decoded = []
+        ctx = PipelineContext(
+            settings=_fake_settings(Path("/tmp")),
+            source_input="x",
+            decode_params_cb=decoded.append,
+        )
+        ctx.audio_path = Path("/tmp/a.wav")
+        TranscribeStage(transcriber=transcriber).run(ctx)
+        self.assertIs(decoded[0]["word_timestamps"], True)
+
+    def test_decode_payload_omits_word_timestamps_without_checkpoint(self):
+        transcriber = _fake_transcriber()
+        decoded = []
+        ctx = PipelineContext(
+            settings=_fake_settings(Path("/tmp")),
+            source_input="x",
+            decode_params_cb=decoded.append,
+        )
+        ctx.audio_path = Path("/tmp/a.wav")
+        TranscribeStage(transcriber=transcriber).run(ctx)
+        self.assertNotIn("word_timestamps", decoded[0])
+        self.assertNotIn("word_timestamps", transcriber.transcribe.call_args.kwargs)
+
     def test_run_forwards_cancel_event_to_window_adapter(self):
         from mediascribe.checkpoint import capability_for
 

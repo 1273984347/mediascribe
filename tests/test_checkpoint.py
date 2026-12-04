@@ -107,6 +107,61 @@ def test_merge_rejects_overlap_stripping_without_previous_text(previous_text: st
         )
 
 
+def test_merge_strips_word_overlap_before_cursor_geometrically():
+    """Real resume regression (2026-12-04 gate first run): segment-mode resume
+    re-transcribes the full audio, so the first uncommitted segment starts
+    slightly before the cursor because ASR segment timestamps overlap their
+    neighbour. The text does not match the committed boundary, so plain text
+    stripping raises CheckpointBoundaryConflict. A word timeline is a
+    geometric fact — design 4.2 says dedup by time AND boundary text, so
+    words ending before the cursor are dropped without any text guessing."""
+    words = [
+        {"word": "旧", "start": 38.6, "end": 39.2},
+        {"word": "新", "start": 39.8, "end": 40.2},
+        {"word": "内容", "start": 40.3, "end": 41.0},
+    ]
+    merged = merge_resumed_segment(
+        {"text": "旧 新 内容", "start": 38.5, "end": 41.0, "words": words},
+        cursor_end=39.7,
+        previous_text="与该段文本无关的已提交边界内容",
+    )
+    assert merged is not None
+    assert merged["text"] == "新内容"
+    assert merged["start"] == pytest.approx(39.8)
+    assert merged["end"] == pytest.approx(41.0)
+    assert merged["words"] == words[1:]
+
+
+def test_merge_drops_segment_when_all_words_end_before_cursor():
+    words = [
+        {"word": "a", "start": 38.0, "end": 39.0},
+        {"word": "b", "start": 39.2, "end": 39.6},
+    ]
+    merged = merge_resumed_segment(
+        {"text": "a b", "start": 38.0, "end": 39.6, "words": words},
+        cursor_end=39.7,
+        previous_text="committed",
+    )
+    assert merged is None
+
+
+def test_merge_keeps_word_spanning_the_cursor_as_is():
+    """A word straddling the cursor is kept whole — no mid-word guessing."""
+    words = [
+        {"word": "跨", "start": 39.5, "end": 40.4},
+        {"word": "后续", "start": 40.5, "end": 42.0},
+    ]
+    merged = merge_resumed_segment(
+        {"text": "跨 后续", "start": 39.5, "end": 42.0, "words": words},
+        cursor_end=39.7,
+        previous_text="committed boundary",
+    )
+    assert merged is not None
+    assert merged["text"] == "跨后续"
+    assert merged["start"] == pytest.approx(39.5)
+    assert merged["words"] == words
+
+
 def test_session_rejects_cursor_capability_mode_mismatch():
     with pytest.raises(ValueError, match="mode"):
         CheckpointSession(

@@ -584,18 +584,22 @@ class TranscribeStage(Stage):
                 prepare = getattr(self._transcriber, "prepare", None)
                 if callable(prepare):
                     prepare(language=lang, initial_prompt=effective_prompt)
-                if ctx.decode_params_cb is not None:
-                    ctx.decode_params_cb(
-                        self._transcriber.effective_decode_params(
-                            language=lang,
-                            initial_prompt=effective_prompt,
-                        )
-                    )
                 capability = ctx.checkpoint_capability
                 if capability is None:
                     capability_hook = getattr(self._transcriber, "checkpoint_capability", None)
                     if callable(capability_hook):
                         capability = capability_hook()
+                if ctx.decode_params_cb is not None:
+                    decode_params = self._transcriber.effective_decode_params(
+                        language=lang,
+                        initial_prompt=effective_prompt,
+                    )
+                    if capability is not None and capability.mode == "segment":
+                        # segment 模式(=faster-whisper)在持久会话路径解码时
+                        # 开词级时间戳, payload 如实记录, 保证 resume 身份校验
+                        # 看到一致的解码输入。
+                        decode_params["word_timestamps"] = True
+                    ctx.decode_params_cb(decode_params)
                 checkpoint_session = None
                 prior_segments: list[dict[str, Any]] = []
                 if capability is not None:

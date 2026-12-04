@@ -71,6 +71,27 @@ def test_validate_resume_result_accepts_complete_prefix_suffix_and_tail():
     }
 
 
+def test_validate_resume_result_accepts_cjk_markdown_without_segment_spaces():
+    """2026-12-05 gate third run: real zh Markdown renders segment boundaries
+    without spaces ("…节目。今天…"), while the durable prefix is rebuilt by
+    joining segment texts with a space. The prefix assertion must be
+    whitespace-insensitive or it fail-closes every real zh resume."""
+    gate = _load_gate()
+    result = gate.validate_resume_result(
+        prefix_segments=_segments()[:2],
+        final_segments=_segments(),
+        result_text="人工智能软件开发 技术债需要评审",
+        markdown="# Transcript\n\n## 转录内容\n\n人工智能软件开发技术债需要评审\n",
+        duration_seconds=16.0,
+        resume_start=9.0,
+        old_attempt_id="old",
+        new_attempt_id="new",
+        events=_events(),
+    )
+    assert result["prefix_segments"] == 2
+    assert result["final_segments"] == 3
+
+
 @pytest.mark.parametrize(
     ("override", "code"),
     [
@@ -340,6 +361,15 @@ def test_worker_environment_is_offline_and_isolated(tmp_path: Path):
     assert env["MEDIASCRIBE_INTERNAL_TEST"] == "1"
     assert env["MEDIASCRIBE_WORKSPACE"] == str(tmp_path / "workspace")
     assert env["HF_HUB_CACHE"] == str(model_cache)
+
+
+def test_worker_environment_forces_unbuffered_worker_logs(tmp_path: Path):
+    """2026-12-04 first run: the original worker was terminated mid-flight and
+    its block-buffered stdout died with the process, leaving a 0-byte log that
+    hid the interrupt timeline. Workers must run unbuffered."""
+    gate = _load_gate()
+    env = gate.worker_environment(tmp_path, None)
+    assert env["PYTHONUNBUFFERED"] == "1"
 
 
 def test_run_gate_controls_worker_lifecycle_with_real_sqlite(tmp_path: Path, monkeypatch):

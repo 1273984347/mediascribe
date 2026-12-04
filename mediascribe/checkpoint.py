@@ -160,6 +160,64 @@ def _strip_previous_overlap(text: str, previous_text: str) -> str:
     raise CheckpointBoundaryConflict("resumed boundary text does not overlap committed text")
 
 
+# CJK unified ideographs + extensions, CJK punctuation, fullwidth forms.
+_CJK_RANGES: tuple[tuple[int, int], ...] = (
+    (0x4E00, 0x9FFF),
+    (0x3400, 0x4DBF),
+    (0xF900, 0xFAFF),
+    (0x3000, 0x303F),
+    (0xFF00, 0xFFEF),
+)
+
+
+def _is_cjk_char(char: str) -> bool:
+    codepoint = ord(char)
+    return any(low <= codepoint <= high for low, high in _CJK_RANGES)
+
+
+def _word_text(word: dict[str, Any]) -> str:
+    """faster-whisper word dicts use ``word``; tolerate a plain ``text`` key."""
+    return str(word.get("word") or word.get("text") or "").strip()
+
+
+def _join_word_texts(words: list[dict[str, Any]]) -> str:
+    parts = [text for text in (_word_text(word) for word in words) if text]
+    joined = ""
+    for part in parts:
+        if not joined:
+            joined = part
+        elif _is_cjk_char(joined[-1]) or _is_cjk_char(part[0]):
+            joined += part
+        else:
+            joined += " " + part
+    return joined
+
+
+def _strip_words_before_cursor(words: Any, cursor_end: float) -> list[dict[str, Any]]:
+    """Keep only words that end beyond the cursor (geometric, no text guessing).
+
+    An unusable word timeline (missing/invalid timestamps) returns ``[]`` so
+    the caller falls back to committed-boundary text stripping, preserving the
+    fail-closed design semantics.
+    """
+    if not isinstance(words, list) or not words:
+        return []
+    kept: list[dict[str, Any]] = []
+    for raw in words:
+        if not isinstance(raw, dict):
+            return []
+        try:
+            start, end = _validate_timestamps(raw.get("start"), raw.get("end"))
+        except ValueError:
+            return []
+        word = dict(raw)
+        word["start"] = start
+        word["end"] = end
+        if end > cursor_end + 0.05:
+            kept.append(word)
+    return kept
+
+
 def _finite_nonnegative_timestamp(value: Any) -> float:
     try:
         timestamp = float(value)
@@ -249,9 +307,22 @@ def merge_resumed_segment(
         return None
     text = str(candidate["text"]).strip()
     if start < cursor_end:
-        text = _strip_previous_overlap(text, previous_text)
+        # A segment-mode resume re-decodes the full audio, so the first
+        # uncommitted segment often starts slightly before the cursor: ASR
+        # segment timestamps overlap their neighbour. That is a NEW segment,
+        # not a straddled one. Dedup by word timeline first (geometric fact);
+        # fall back to committed-boundary text stripping only without words.
+        kept_words = _strip_words_before_cursor(candidate.get("words"), cursor_end)
+        if kept_words:
+            text = _join_word_texts(kept_words)
+            start = float(kept_words[0]["start"])
+            candidate = {**candidate, "words": kept_words}
+        else:
+            text = _strip_previous_overlap(text, previous_text)
     merged = dict(candidate)
     merged["text"] = text
+    merged["start"] = start
+    merged["end"] = end
     return merged if text else None
 
 
