@@ -39,6 +39,18 @@ def test_whisperx_extra_accepts_pyannote_4_required_by_whisperx_388():
     assert pyannote_spec.specifier.contains("4.0.0")
 
 
+def test_fastapi_is_bounded_below_the_native_telemetry_release():
+    """2026-12-05 CI: fastapi 0.165.1 introduced native telemetry whose ASGI
+    wrapper calls ``get_logger(...)`` with a multi-arg signature, breaking
+    every TestClient-based test at app shutdown (0.159.1 is verified green
+    locally). The web extra must pin the known-good range until upstream
+    behaviour is compatible again."""
+    extras = _PYPROJECT["project"]["optional-dependencies"]
+    fastapi_spec = next(Requirement(spec) for spec in extras["web"] if spec.startswith("fastapi"))
+    assert fastapi_spec.specifier.contains("0.159.1")
+    assert not fastapi_spec.specifier.contains("0.165.1")
+
+
 class TestEngineStackIsOptional(unittest.TestCase):
     def test_base_deps_have_no_engine_stack(self):
         names = _base_dep_names()

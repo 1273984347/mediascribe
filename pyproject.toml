@@ -117,7 +117,10 @@ llm = [
 ]
 # Web UI (FastAPI + uvicorn, served via ``uvicorn mediascribe.web.app:app``)
 web = [
-    "fastapi>=0.110.0",
+    # 上界: 0.160 起的 native telemetry 在 TestClient 关闭时按多参数签名调
+    # get_logger, 打挂全部基于 TestClient 的测试(2026-12-05 CI 实锤
+    # 0.165.1 红, 0.159.1 绿); 上游恢复兼容后放宽。
+    "fastapi>=0.110.0,<0.160",
     "uvicorn>=0.27.0",
     "pydantic>=2.6.0",
 ]
