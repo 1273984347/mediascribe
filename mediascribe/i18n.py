@@ -1240,6 +1240,21 @@ Environment variables:
         "en": "(missing)",
         "zh": "（漏）",
     }
+    VERIFY_SECTION_PENDING = {
+        "en": (
+            "## Pending adjudication ({count} — third sample does not support main:"
+            " third-reading / matches-cross / not-located; review these first)"
+        ),
+        "zh": "## 待人工裁决（{count} 处 — 第三采样不支持主稿: 第三读/同对照/未定位, 优先逐条复核）",
+    }
+    VERIFY_SECTION_SETTLED = {
+        "en": "## Settled ({count} — third sample agrees with main; spot-check only)",
+        "zh": "## 已收敛（{count} 处 — 第三采样与主稿一致, 抽查即可）",
+    }
+    VERIFY_SETTLED_LINE = {
+        "en": "- {index}. main「{main}」 ↔ cross「{cross}」{verdict} {timestamp}",
+        "zh": "- {index}. 主「{main}」↔ 照「{cross}」{verdict} {timestamp}",
+    }
     VERIFY_ENTRY = {
         "en": "### {index}. main「{main}」 ↔ cross「{cross}」",
         "zh": "### {index}. 主「{main}」↔ 照「{cross}」",
@@ -1828,6 +1843,10 @@ Environment variables:
     XC_NOTE_NOISE = {
         "en": " ({noise_count} function-word diffs counted only)",
         "zh": "（虚词/语气词差异 {noise_count} 处只计数）",
+    }
+    XC_NOTE_MAJOR = {
+        "en": " ({major_count} major-priority — multi-char/missing-word, review first)",
+        "zh": "（高优先 {major_count} 处 — 多字/漏字, 优先复核）",
     }
     XC_DONE = {
         "en": "🔍 cross-check done: {count} content divergence(s){note} -> {name}",

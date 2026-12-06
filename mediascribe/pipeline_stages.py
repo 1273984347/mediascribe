@@ -68,7 +68,12 @@ from .downloaders import (
 from .gpu_budget import get_vram_ledger
 from .i18n import t
 from .inputs import parse_source, safe_stem
-from .models import DownloadResult, SourceRef, TranscriptResult
+from .models import (
+    DownloadResult,
+    SourceRef,
+    TranscriptResult,
+    flag_low_confidence_segments,
+)
 from .runtime_guard import ResourcePressureError, RuntimeMonitor
 from .transcribers import Transcriber
 from .transcribers.base import SegmentCallback
@@ -554,10 +559,13 @@ class TranscribeStage(Stage):
         ctx.raise_if_cancelled()  # ASR 前(最长阻塞,通常数分钟)
         lang = ctx.language or ctx.settings.language
 
-        # 自动拼接领域 Prompt (用户未指定时)
+        # 自动拼接领域 Prompt (用户未指定时); _auto_prompt 会把
+        # settings.prompt_theme(O7 题材化注入)透传给术语 prompt。
         prompt = ctx.prompt
         if not prompt:
-            prompt = self.auto_prompt_for_source(ctx.source)
+            prompt = self._auto_prompt(ctx)
+        if not ctx.prompt and getattr(ctx.settings, "prompt_theme", None):
+            logger.info("术语 prompt 题材: %s", ctx.settings.prompt_theme)
         effective_prompt = simplified_initial_prompt(prompt, lang)
 
         # ---- GPU 显存预算闸门(P0-1,2026-11-20 评审修复) ----
@@ -652,6 +660,23 @@ class TranscribeStage(Stage):
                 raise NoSpeechError(t("RESULT_NO_SPEECH"))
             raise TranscriptionEmptyError(t("STAGE_EMPTY_TRANSCRIPT"))
         ctx.transcription = transcription
+        # O5 (2026-12-06 复盘): 低置信段告警 — 破碎输出(非词串)伴随低
+        # avg_logprob/高 compression_ratio, 成稿 md 会列告警行, 此处同步
+        # 打日志让后台任务日志里也能直接看到(实时落盘纪律)。
+        low_conf = flag_low_confidence_segments(
+            transcription.get("segments") if isinstance(transcription, dict) else None
+        )
+        if low_conf:
+            head = "、".join(
+                f"[{int(float(f['start'] or 0) // 60):02d}:{int(float(f['start'] or 0) % 60):02d}]"
+                for f in low_conf[:5]
+            )
+            logger.warning(
+                "检测到 %d 个低置信段(avg_logprob<-0.8 或 compression_ratio>2.4,"
+                " 疑似 ASR 破碎输出), 审校优先回听: %s",
+                len(low_conf),
+                head,
+            )
         # 引擎名随转写结果一起带下去 —— markdown 的「转录引擎」字段需要它
         # (此前只有模型名, 导致该字段把 "small" 标成了引擎名)
         if isinstance(transcription, dict):
@@ -663,12 +688,19 @@ class TranscribeStage(Stage):
 
     @staticmethod
     def _auto_prompt(ctx: PipelineContext) -> str | None:
-        """Backward-compatible context wrapper for automatic source prompts."""
-        return TranscribeStage.auto_prompt_for_source(ctx.source)
+        """Context-aware automatic prompt: resolves the term-injection
+        theme from settings (O7)."""
+        theme = getattr(ctx.settings, "prompt_theme", None)
+        return TranscribeStage.auto_prompt_for_source(ctx.source, theme=theme)
 
     @staticmethod
-    def auto_prompt_for_source(source: SourceRef | None) -> str | None:
-        """Build the same automatic domain prompt used by transcription and resume."""
+    def auto_prompt_for_source(source: SourceRef | None, *, theme: str | None = None) -> str | None:
+        """Build the same automatic domain prompt used by transcription and resume.
+
+        ``theme`` (O7, 2026-12-06): 选中的题材名 — 命中的 prompt_only
+        专名词条注入 prompt。主稿与 --cross-check 对照稿必须传同一
+        theme, 否则两稿 prompt 不一致会制造伪分歧。
+        """
         try:
             from .post_process import get_prompt_template
         except Exception:
@@ -694,7 +726,7 @@ class TranscribeStage(Stage):
             if base:
                 parts.append(base)
         if get_prompt_terms is not None:
-            learned = get_prompt_terms()
+            learned = get_prompt_terms(theme=theme)
             if learned:
                 parts.append(learned)
 

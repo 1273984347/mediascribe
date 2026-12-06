@@ -19,7 +19,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from mediascribe.learn import _load_db, _save_db, get_prompt_terms, learned_terms_path  # noqa: E402
+from mediascribe.learn import (  # noqa: E402
+    Correction,
+    _load_db,
+    _save_db,
+    get_prompt_terms,
+    learned_terms_path,
+)
 
 # 人工核定 (2026-09-15, 徐涛考研政治 45 集两门课程实测)
 # (wrong, right)
@@ -483,6 +489,49 @@ SAFE_TERMS += [
     ("愚之乐", "鱼之乐"),  # 子非鱼安知鱼之乐
 ]
 
+# 人工核定 (2026-12-06, 六神磊磊抖音"采访夜叉李艮"一集; large-v3 主稿
+# + small 交叉 + 三采样一致误识, 审校说明见交付 wiki)。两对均为
+# "错误写法在汉语中不存在/本语境必然错误"的高置信对:
+# - 正事工: 与"人事代理"对仗的雇佣形态词只有"正式工";
+# - 文书广法天尊: 《封神演义》金吒之师只有"文殊广法天尊"。
+# 注意: 同集的 (李根→李艮) 有意不收 — "李根"是常见真实人名,
+# 全局替换有误伤风险, 属语境级修正。
+SAFE_TERMS += [
+    ("正事工", "正式工"),
+    ("文书广法天尊", "文殊广法天尊"),
+]
+
+# 题材化 prompt 专名 (O7, 2026-12-06 用户拍板): prompt_only 条目 — 只注入
+# initial_prompt, 不参与 post_process 替换(专名没有稳定的 ASR 错误写法,
+# 如「李艮」的误识「李根」是常见真实人名, 全局替换有误伤风险)。
+# 仅当 --prompt-theme 命中题材时注入(learn.THEME_KEYWORDS 登记题材)。
+PROMPT_TERMS_BY_THEME: dict[str, list[str]] = {
+    "fengshen": [
+        # 封神/哪吒题材: 2026-12-06 六神磊磊"采访夜叉李艮"实录踩坑 +
+        # 《封神演义》核心专名
+        "李艮",  # 实录误识为"李根"
+        "敖丙",  # 对照稿误识为"熬饼"
+        "九湾河",  # 对照稿误识为"酒湾和"
+        "陈塘关",  # 对照稿误识为"称堂官"
+        "李靖",
+        "太乙真人",
+        "文殊广法天尊",  # 主稿误识为"文书广法天尊"
+        "普贤真人",
+        "金吒",
+        "木吒",
+        "巡海夜叉",
+        "混天绫",
+        "乾坤圈",
+        "风火轮",
+        "火尖枪",
+        "封神演义",
+        "申公豹",
+        "姜子牙",
+        "石矶娘娘",
+        "殷夫人",
+    ],
+}
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -499,6 +548,10 @@ def main() -> int:
     dupes = [k for k, v in Counter(SAFE_TERMS).items() if v > 1]
     if dupes:
         raise SystemExit(f"SAFE_TERMS 存在重复对, 请先查重再回填: {dupes}")
+    for theme, terms in PROMPT_TERMS_BY_THEME.items():
+        theme_dupes = [t for t, c in Counter(terms).items() if c > 1]
+        if theme_dupes:
+            raise SystemExit(f"PROMPT_TERMS_BY_THEME[{theme}] 存在重复词目: {theme_dupes}")
 
     db = _load_db()  # 复用 learn 的反序列化(dict -> Correction), 避免 --force 时 dict 崩溃
 
@@ -518,8 +571,34 @@ def main() -> int:
             db.confirm(wrong, right)  # 人工核定, 直接确认
             added += 1
 
+    # O7: prompt_only 题材专名 — 空 wrong + prompt_only 标记, 幂等按
+    # (wrong="", right=词目) 键 upsert; 已存在的刷新 theme/prompt_only
+    # 标记(容错手工改动), 不膨胀 count。
+    prompt_added = 0
+    for theme, terms in PROMPT_TERMS_BY_THEME.items():
+        for term in terms:
+            key = db._key("", term)
+            existing = db.terms.get(key)
+            if existing is None:
+                db.terms[key] = Correction(
+                    wrong="",
+                    right=term,
+                    count=1,
+                    confirmed=True,
+                    prompt_only=True,
+                    theme=theme,
+                )
+                prompt_added += 1
+            else:
+                existing.prompt_only = True
+                existing.theme = theme
+                existing.confirmed = True
+
     _save_db(db)
-    print(f"已灌入 {added} 条新术语, 确认 {confirmed} 条已有术语 -> {store}")
+    print(
+        f"已灌入 {added} 条新术语 + {prompt_added} 条题材专名(prompt_only),"
+        f" 确认 {confirmed} 条已有术语 -> {store}"
+    )
 
     # 2026-11-02: 落盘后跑卫生自检 (conflict/reverse/near_dup 等) —
     # SAFE_TERMS 重复对防呆只拦文件内重复, 拦不住与库内已有条目的冲突
@@ -539,7 +618,10 @@ def main() -> int:
         print("\n术语库自检: 通过")
 
     preview = get_prompt_terms()
-    print(f"\nprompt 注入预览:\n  {preview[:180]}...")
+    print(f"\nprompt 注入预览(无题材):\n  {preview[:180]}...")
+    for theme in PROMPT_TERMS_BY_THEME:
+        themed = get_prompt_terms(theme=theme)
+        print(f"prompt 注入预览(theme={theme}):\n  {themed[:180]}...")
     return 0
 
 

@@ -116,7 +116,17 @@ python -m mediascribe transcribe "video.mp4" --language zh
 
 Useful flags (see `python -m mediascribe transcribe --help` for the full list):
 `--engine faster-whisper`, `--timestamps`, `--audio-only`,
-`--cross-check small`, `--output`, and `--allow-model-download`.
+`--cross-check small`, `--prompt-theme fengshen`, `--output`, and
+`--allow-model-download`.
+
+`--prompt-theme` (themed term prompt): injects theme-tagged proper nouns from
+the learned-terms library into the Whisper initial prompt to prevent
+misrecognition (e.g. `fengshen` seeds 李艮/九湾河/文殊广法天尊 for
+Nezha/Fengshen content). The `--cross-check` transcript automatically reuses
+the same theme, so the two passes never diverge on prompt content. The theme
+catalog lives in `scripts/pipeline/seed_learned_terms.py`
+(`PROMPT_TERMS_BY_THEME`); theme-tagged entries are prompt-only and never
+auto-replace text.
 
 What you get:
 

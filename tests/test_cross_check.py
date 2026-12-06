@@ -6,7 +6,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from mediascribe.cross_check import build_report, diff_transcripts, run_cross_check
+from mediascribe.cross_check import (
+    Divergence,
+    build_report,
+    diff_transcripts,
+    divergence_tier,
+    divergences_to_payload,
+    run_cross_check,
+)
 from mediascribe.models import SourceRef, TranscriptResult
 
 
@@ -72,10 +79,12 @@ def test_report_lists_content_and_counts_noise_together():
     main = "冯骥才说的对他走了"
     cross = "冯继才说对她走了"
     divs = diff_transcripts(main, cross)
+    # 原始 diff 2 处: 骥↔继(单字实词) + 他↔她(代词噪音); 的↔对 被标点/虚词归一吸收
+    assert len(divs) == 2
     report = build_report(divs, main_model="large-v3", cross_model="small")
-    assert "骥" in report and "继" in report  # 实词分歧详列
-    assert "虚词/语气词差异" in report  # 的↔地/他↔她 只计数
-    assert "实词分歧(1 处" in report
+    assert "骥" in report and "继" in report  # 实词分歧仍详列
+    assert "虚词/语气词差异" in report  # 他↔她 只计数
+    assert "单字同音分歧(1 处" in report  # 双侧单字 → 低优先档
 
 
 def test_third_person_pronoun_is_noise():
@@ -86,11 +95,51 @@ def test_third_person_pronoun_is_noise():
 
 
 def test_homophone_content_chars_stay_listed():
-    # 在↔再 是同音实字(改语义), 保守起见不在噪音集合, 仍逐条列出
+    # 在↔再 是同音实字(改语义), 保守起见不在噪音集合, 仍逐条列出(单字低优先档)
     divs = diff_transcripts("此在的意义", "此再的意义")
     report = build_report(divs, main_model="m", cross_model="c")
-    assert "实词分歧(1 处, 逐条复核)" in report
+    assert "单字同音分歧(1 处" in report
     assert "在" in report and "再" in report
+
+
+# ---------------------------------------------------------------------------
+# O4 (2026-12-06 复盘): 实词分歧分级 — 双侧单字(多为对照稿同音噪声)为
+# 低优先档; 任一侧多字/漏字/长度不齐为高优先档置顶。本次抖音实录里
+# 驱动主稿修正的分歧全部是长串型(我干了的↔天庭都被按), 单字档 35 处
+# 几乎全是噪声 — 分级只改呈现顺序, 不改裁决语义。
+# ---------------------------------------------------------------------------
+
+
+def test_divergence_tier_classification():
+    assert divergence_tier(Divergence(main="骥", cross="继", context="")) == "minor"
+    assert divergence_tier(Divergence(main="追悼", cross="注价", context="")) == "major"
+    # 漏字: 对照稿多出词语(diff 产出单侧 ≥2 字块)
+    assert divergence_tier(Divergence(main="维权", cross="维权起求", context="")) == "major"
+    assert divergence_tier(Divergence(main="我干了的", cross="天庭都被按", context="")) == "major"
+
+
+def test_build_report_major_tier_before_minor_tier():
+    divs = [
+        Divergence(main="夜", cross="叶", context="巡海夜叉李艮"),
+        Divergence(main="我干了的", cross="天庭都被按", context="龙宫让我执法的"),
+    ]
+    report = build_report(divs, main_model="large-v3", cross_model="small")
+    major_pos = report.index("高优先实词分歧")
+    minor_pos = report.index("单字同音分歧")
+    assert major_pos < minor_pos
+    assert "我干了的" in report[major_pos:minor_pos]
+    assert "夜" in report[minor_pos:]
+
+
+def test_payload_records_tier_and_counts():
+    divs = [
+        Divergence(main="夜", cross="叶", context="巡海夜叉李艮"),
+        Divergence(main="追悼", cross="注价", context="找我们的追悼老师"),
+    ]
+    payload = divergences_to_payload(divs, main_model="m", cross_model="c")
+    assert payload["major_count"] == 1 and payload["minor_count"] == 1
+    assert payload["divergences"][0]["tier"] == "minor"
+    assert payload["divergences"][1]["tier"] == "major"
 
 
 class _StubTranscriber:

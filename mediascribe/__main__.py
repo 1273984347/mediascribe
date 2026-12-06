@@ -109,7 +109,7 @@ _common_transcribe_opts.add_argument(
     default=argparse.SUPPRESS,
     help=(
         "JSON 配置文件（可含 model/engine/language/device/workspace/cache_dir/"
-        "hf_token/diarization/timestamps）。"
+        "hf_token/diarization/timestamps/prompt_theme）。"
         "CLI 显式参数优先于配置文件。"
     ),
 )
@@ -135,6 +135,16 @@ _common_transcribe_opts.add_argument(
     action="store_true",
     default=argparse.SUPPRESS,
     help="下载只拉音轨（转录场景够用; B 站直走 playurl API 音轨, 更快更稳; 环境变量 MEDIASCRIBE_AUDIO_ONLY=1 同效）",
+)
+_common_transcribe_opts.add_argument(
+    "--prompt-theme",
+    default=argparse.SUPPRESS,
+    help=(
+        "术语 prompt 题材（O7 题材化注入）。指定后, 术语库中该题材的专名"
+        "词条（如 fengshen 的 李艮/九湾河/文殊广法天尊）注入 Whisper "
+        "initial_prompt 防错; --cross-check 对照稿自动同源。题材清单见"
+        " scripts/pipeline/seed_learned_terms.py 的 PROMPT_TERMS_BY_THEME。"
+    ),
 )
 _common_transcribe_opts.add_argument(
     "--cleanup-media",
@@ -442,6 +452,7 @@ def _settings_from_args(args, file_cfg: dict) -> Settings:
         zh_simplify=(
             False if bool(getattr(args, "no_zh_simplify", False)) else file_cfg.get("zh_simplify")
         ),
+        prompt_theme=_from_cli_or_cfg(getattr(args, "prompt_theme", None), "prompt_theme", None),
         wechat_cookies=_parse_wechat_cookie_string(getattr(args, "wechat_cookies", None)) or None,
         wechat_cookies_file=getattr(args, "wechat_cookie_file", None),
     )
@@ -708,6 +719,10 @@ def _force_utf8_stdio() -> None:
     """CLI 输出大量中文 + emoji,而 Windows 经典控制台默认 cp1252/cp936，
     ``--help`` 直接 UnicodeEncodeError 崩溃 — 重配 stdio 为 UTF-8
     （不可编码字符降级替换,绝不因输出崩溃）。测试/管道场景同样受益。
+
+    O3 (2026-12-06 复盘): 同时请求 ``line_buffering=True`` — 后台跑
+    transcribe 时 stdout 是块缓冲, 日志长时间为空, 影响实时落盘纪律;
+    行缓冲让每行日志即写即刷。
     """
     for stream in (sys.stdout, sys.stderr):
         # TextIO 协议本身没有 reconfigure, 只有真正的 TextIOWrapper 有
@@ -716,7 +731,7 @@ def _force_utf8_stdio() -> None:
         if reconfigure is None:
             continue
         try:
-            reconfigure(encoding="utf-8", errors="replace")
+            reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
         except Exception:  # pragma: no cover - 已重配/非常规流
             pass
 

@@ -365,10 +365,17 @@ def build_verify_report(
     cross_model: Optional[str],
 ) -> str:
     """Render the .verify.md — per-divergence entries + third-sample
-    approximate evidence."""
+    approximate evidence.
+
+    O2 (2026-12-06 复盘): 分歧按裁决分组 — 第三采样**不支持**主稿的
+    (第三读/同对照/未定位)是人工复核的最高价值集合, 以完整详情置顶;
+    同主稿的收敛分歧折叠为单行紧凑清单, 不再逐条展开。
+    """
     counts = _verdict_counts(evidences)
     total = len(evidences)
     audio_note = t("VERIFY_PROV_REUSE_SHORT") if audio_reused else t("VERIFY_PROV_FRESH_SHORT")
+    pending = [e for e in evidences if e.verdict != "同主稿"]
+    settled = [e for e in evidences if e.verdict == "同主稿"]
     lines = [
         t("VERIFY_REPORT_TITLE"),
         "",
@@ -391,18 +398,38 @@ def build_verify_report(
     ]
     if not evidences:
         lines.append(t("VERIFY_REPORT_NONE"))
-    for e in evidences:
-        cross_txt = e.cross if e.cross is not None else t("VERIFY_CROSS_MISSING")
-        head = t("VERIFY_ENTRY", index=e.index, main=e.main, cross=cross_txt)
-        if e.timestamp:
-            head += f"  [{e.timestamp}]"
-        lines.append(head)
-        lines.append(f"> …{e.context}…")
-        if e.window is not None:
-            lines.append(t("VERIFY_VERDICT_LINE", verdict=e.verdict))
-            lines.append(t("VERIFY_WINDOW_LINE", window=e.window))
-        else:
-            lines.append(t("VERIFY_VERDICT_NO_ANCHOR", verdict=e.verdict))
+    if pending:
+        lines.append(t("VERIFY_SECTION_PENDING", count=len(pending)))
+        lines.append("")
+        for e in pending:
+            cross_txt = e.cross if e.cross is not None else t("VERIFY_CROSS_MISSING")
+            head = t("VERIFY_ENTRY", index=e.index, main=e.main, cross=cross_txt)
+            if e.timestamp:
+                head += f"  [{e.timestamp}]"
+            lines.append(head)
+            lines.append(f"> …{e.context}…")
+            if e.window is not None:
+                lines.append(t("VERIFY_VERDICT_LINE", verdict=e.verdict))
+                lines.append(t("VERIFY_WINDOW_LINE", window=e.window))
+            else:
+                lines.append(t("VERIFY_VERDICT_NO_ANCHOR", verdict=e.verdict))
+            lines.append("")
+    if settled:
+        lines.append(t("VERIFY_SECTION_SETTLED", count=len(settled)))
+        lines.append("")
+        for e in settled:
+            cross_txt = e.cross if e.cross is not None else t("VERIFY_CROSS_MISSING")
+            ts = f"  [{e.timestamp}]" if e.timestamp else ""
+            lines.append(
+                t(
+                    "VERIFY_SETTLED_LINE",
+                    index=e.index,
+                    main=e.main,
+                    cross=cross_txt,
+                    verdict=e.verdict,
+                    timestamp=ts,
+                )
+            )
         lines.append("")
     return "\n".join(lines)
 

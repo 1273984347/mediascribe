@@ -265,6 +265,88 @@ class TestReport(unittest.TestCase):
         self.assertIn("无实词分歧清单", report)
         self.assertIn("验证轮重新下载", report)
 
+    def test_report_groups_pending_before_settled(self):
+        """O2 (2026-12-06 复盘): 第三采样不支持主稿的分歧(第三读/同对照/
+        未定位)分组置顶, 同主稿的收敛分歧折叠为紧凑行 — 人工只看最高
+        价值集合。"""
+        from mediascribe.verify import DivergenceEvidence
+
+        evidences = [
+            DivergenceEvidence(
+                index=1,
+                main="白班",
+                cross="板",
+                context="倒霉就倒霉在这个白班上了",
+                verdict="同主稿",
+                window="…这个白班上了…",
+                timestamp="00:02",
+            ),
+            DivergenceEvidence(
+                index=2,
+                main="我干了的",
+                cross="天庭都被按",
+                context="龙宫让我执法的我干了的",
+                verdict="第三读",
+                window="…天庭都备案了的…",
+                timestamp="03:40",
+            ),
+            DivergenceEvidence(
+                index=3,
+                main="维权",
+                cross="起求",
+                context="以后放弃一切维权",
+                verdict="同对照",
+                window="…维权请求…",
+                timestamp="04:12",
+            ),
+        ]
+        report = build_verify_report(
+            evidences,
+            transcript_path=Path("douyin_x.md"),
+            sample_path=Path("third-sample-douyin_x.md"),
+            audio_path=Path("a.wav"),
+            audio_reused=True,
+            model="large-v3",
+            main_model="large-v3",
+            cross_model="small",
+        )
+        pending_pos = report.index("待人工裁决")
+        settled_pos = report.index("已收敛")
+        entry_pos = report.index("天庭都被按")
+        # 待裁决组(含第 2/3 条详情)整体位于已收敛组之前
+        self.assertLess(pending_pos, entry_pos)
+        self.assertLess(entry_pos, settled_pos)
+        # 已收敛分歧折叠为紧凑行, 不再有完整详情块
+        self.assertNotIn("### 1. ", report)
+        self.assertIn("- 1. ", report[settled_pos:])
+
+    def test_report_all_settled_has_no_pending_section(self):
+        from mediascribe.verify import DivergenceEvidence
+
+        evidences = [
+            DivergenceEvidence(
+                index=1,
+                main="夜叉",
+                cross="叶叉",
+                context="巡海夜叉李艮",
+                verdict="同主稿",
+                window="…巡海夜叉李艮…",
+                timestamp="00:19",
+            )
+        ]
+        report = build_verify_report(
+            evidences,
+            transcript_path=Path("douyin_x.md"),
+            sample_path=Path("third-sample-douyin_x.md"),
+            audio_path=Path("a.wav"),
+            audio_reused=True,
+            model="large-v3",
+            main_model="large-v3",
+            cross_model="small",
+        )
+        self.assertNotIn("待人工裁决", report)
+        self.assertIn("已收敛", report)
+
 
 class _FakeTranscriber:
     name = "fake"

@@ -20,6 +20,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from .models import flag_low_confidence_segments
 from .zh_normalize import normalize_text
 
 __all__ = [
@@ -280,6 +281,21 @@ def build_markdown(
     source_url = meta.get("webpage_url") or meta.get("url") or getattr(source, "url", None)
     if source_url:
         lines.append(f"- **来源**: {source_url}")
+
+    # O5 (2026-12-06 复盘): 低置信段告警 — 破碎输出(如「深识到饮食」)
+    # 伴随 avg_logprob<-0.8 / compression_ratio>2.4, 此前无任何提示,
+    # 全靠审校通读撞见。只告警不改稿; 审校时优先回听这些时间点。
+    low_conf = flag_low_confidence_segments((transcription or {}).get("segments"))
+    if low_conf:
+        stamps: List[str] = []
+        for flag in low_conf[:5]:
+            ts = format_timestamp(flag.get("start")) if flag.get("start") is not None else ""
+            stamps.append(f"[{ts}]" if ts else "[?]")
+        suffix = f" 等 {len(low_conf)} 段" if len(low_conf) > 5 else ""
+        lines.append(
+            f"- **低置信告警**: {len(low_conf)} 段 avg_logprob<-0.8 或 compression_ratio>2.4,"
+            f" 疑似 ASR 破碎输出 — 审校优先回听: {'、'.join(stamps)}{suffix}"
+        )
 
     lines.append(f"- **生成时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 

@@ -380,6 +380,15 @@ class FasterWhisperTranscriber(Transcriber):
                 "start": seg.start,
                 "end": seg.end,
             }
+            # O5 (2026-12-06 复盘): 保留置信度信号供低置信段告警
+            # (破碎输出如「深识到饮食」通常 avg_logprob 低)。引擎未提供
+            # 时不添假字段, 其他引擎/桩路径 schema 不变。
+            avg_logprob = getattr(seg, "avg_logprob", None)
+            if avg_logprob is not None:
+                seg_dict["avg_logprob"] = float(avg_logprob)
+            compression_ratio = getattr(seg, "compression_ratio", None)
+            if compression_ratio is not None:
+                seg_dict["compression_ratio"] = float(compression_ratio)
             if checkpoint_session is not None:
                 seg_words = getattr(seg, "words", None)
                 if seg_words:

@@ -73,6 +73,13 @@ __all__ = [
 # 置信度阈值: 同一错误出现 N 次后自动确认
 AUTO_CONFIRM_THRESHOLD = 2
 
+# 题材关键字表 (O7, 2026-12-06): prompt_only 术语按题材分组注入。
+# key = 题材名(--prompt-theme 取值), value = 命中关键字(供后续标题
+# 自动检测用; 当前最小实现为 CLI 显式选择)。新增题材时在此登记。
+THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "fengshen": ("哪吒", "封神", "龙宫", "夜叉", "李靖", "陈塘", "敖", "太乙"),
+}
+
 
 # ---------------------------------------------------------------------------
 # 数据模型
@@ -81,12 +88,21 @@ AUTO_CONFIRM_THRESHOLD = 2
 class Correction:
     """单条校正记录。"""
 
-    wrong: str  # ASR 错误文本
+    wrong: str  # ASR 错误文本; prompt_only 条目恒为 ""
     right: str  # 正确文本
     count: int = 1  # 出现次数
     confirmed: bool = False  # 是否已确认
     contexts: list[str] = field(default_factory=list)  # 上下文示例 (最多 5 条)
     source: str = ""  # 来源 (视频文件名等)
+    # O7 (2026-12-06): 题材化 initial_prompt — prompt_only 条目按题材
+    # 分组, 仅当转录请求的 theme 与之匹配时注入 prompt。默认空串 =
+    # 无题材(普通替换条目, 注入不受 theme 过滤)。
+    theme: str = ""
+    # prompt_only 条目只进 initial_prompt, **不参与** post_process 替换:
+    # 专名没有稳定的 ASR 错误写法可枚举(如「李艮」的误识「李根」是
+    # 常见真实人名, 全局替换有误伤风险), prompt 防错 + 人工审校是
+    # 正确分工。
+    prompt_only: bool = False
 
     @property
     def confidence(self) -> float:
@@ -96,7 +112,9 @@ class Correction:
         return min(self.count / AUTO_CONFIRM_THRESHOLD, 0.99)
 
     def should_apply(self) -> bool:
-        """是否应该应用此校正 (已确认或达到阈值)。"""
+        """是否应该应用此校正 (已确认或达到阈值)。prompt_only 不参与替换。"""
+        if self.prompt_only:
+            return False
         return self.confirmed or self.count >= AUTO_CONFIRM_THRESHOLD
 
 
@@ -413,11 +431,15 @@ def get_learned_terms(path: Optional[Path] = None) -> dict[str, str]:
     return _load_db(path).get_active_terms()
 
 
-def get_prompt_terms(path: Optional[Path] = None) -> str:
+def get_prompt_terms(path: Optional[Path] = None, theme: Optional[str] = None) -> str:
     """获取用于 Whisper prompt 的自然语言术语字符串。
 
     把已确认的正确词融入自然语言句子,而非术语堆砌,
     因为 Whisper 对自然语言 prompt 效果更好。
+
+    O7 (2026-12-06): ``prompt_only`` 条目(题材专名)仅当 ``theme`` 与
+    其 ``theme`` 字段匹配时注入 — 题材不匹配时不占注入名额; 普通
+    替换条目不受 ``theme`` 过滤(既有行为不变)。
 
     注入优先级 (2026-10-02 批四): **最近入库/回填的优先** — terms dict
     保持插入序, 直接倒序取, 上限 40 条 (Whisper prompt ~224 tokens
@@ -428,10 +450,13 @@ def get_prompt_terms(path: Optional[Path] = None) -> str:
     ``post_process_transcript`` 事后替换兜底 (不受上限影响)。
     """
     db = _load_db(path)
-    active = db.get_active_terms()
-    if not active:
+    entries = [
+        c
+        for c in db.terms.values()
+        if c.should_apply() or (c.prompt_only and bool(theme) and c.theme == theme)
+    ]
+    if not entries:
         return ""
-    entries = [c for c in db.terms.values() if c.should_apply()]
     rights: list[str] = []
     seen: set[str] = set()
     for c in reversed(entries):
@@ -529,10 +554,15 @@ def audit_terms(path: Optional[Path] = None) -> list[TermFinding]:
     (马元/马源/马园/马圆→马原) 都需要独立规则, 合并反而丢失纠正能力。
     曾按拼音全同报 warning, 实库 355 条首跑即 27 条全是此类误报,
     训练用户忽略 audit 输出 — 已移除该检查。
+
+    注意 (O7, 2026-12-06): ``prompt_only`` 条目(wrong="" 的题材专名)
+    **不参与**以上任何检查 — 五类检查全部针对"替换对"语义
+    (conflict 的"只留最后一条"对 prompt 注入条目不存在), 且它们
+    共享 wrong="" 的约定, 逐对检查只会产出误报。
     """
     db = _load_db(path)
     findings: list[TermFinding] = []
-    pairs = [(c.wrong, c.right) for c in db.terms.values()]
+    pairs = [(c.wrong, c.right) for c in db.terms.values() if not c.prompt_only]
     if not pairs:
         return findings
 

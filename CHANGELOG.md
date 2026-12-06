@@ -45,6 +45,37 @@ precedence:
 
 ### Added
 
+- Themed term prompts (`--prompt-theme`, 2026-12-06): theme-tagged prompt-only
+  proper nouns (e.g. `fengshen`: 李艮/九湾河/文殊广法天尊) are injected into the
+  Whisper initial prompt only when the theme matches; they never auto-replace
+  text, and `--cross-check` reuses the same theme so both passes share one
+  prompt. Config key `prompt_theme`; seed catalog in
+  `scripts/pipeline/seed_learned_terms.py` (`PROMPT_TERMS_BY_THEME`).
+- Low-confidence segment warnings (2026-12-06): faster-whisper keeps
+  `avg_logprob` / `compression_ratio` per segment; segments below conservative
+  thresholds (logprob < -0.8 or ratio > 2.4) produce a visible warning line in
+  the transcript markdown and a logger warning, without editing the text.
+- Cross-check divergence triage (2026-12-06): content divergences are tiered —
+  multi-char / missing-word pairs ("major", review first) are listed before
+  single-char homophone pairs ("minor", spot-check); the JSON payload records
+  `tier`, `major_count`, `minor_count`.
+- Verify report grouping (2026-12-06): third-sample divergences that do not
+  support the main transcript (third-reading / matches-cross / not-located) are
+  grouped first with full detail; same-as-main entries collapse to compact
+  lines.
+- Douyin `audio_only` support: when an independent audio stream is captured and
+  `audio_only` is on (default), the downloader skips the video stream and DASH
+  merge and delivers the audio track directly (~75% smaller downloads for a
+  transcription-only flow).
+- CLI stdio is line-buffered so background runs stream logs in real time.
+
+### Changed
+
+- Term-library hygiene audit (`learn audit`) skips `prompt_only` entries;
+  same-empty-wrong themed nouns no longer trigger false `conflict` errors.
+
+### Added (2026-11-27, historical)
+
 - Durable Web checkpoint/resume for `whisper`, `whisperx`, and `whisper-cpp`
   alongside the existing `faster-whisper` segment mode. Window engines use
   fixed 60-second windows with 2-second overlap and at-least-once semantics.

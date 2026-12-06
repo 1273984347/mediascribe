@@ -18,12 +18,9 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import Any, Optional
 
 from .i18n import t
-
-if TYPE_CHECKING:  # 仅类型检查需要, 运行时延迟导入避免循环依赖
-    from .pipeline_stages import PipelineContext
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +72,23 @@ def is_noise_divergence(d: Divergence) -> bool:
     return _strip_noise_chars(_norm_punct(d.main)) == _strip_noise_chars(_norm_punct(d.cross))
 
 
+def divergence_tier(d: Divergence) -> str:
+    """实词分歧分级 (O4, 2026-12-06 复盘)。
+
+    - ``"major"``: 任一侧去标点后**非单字**(多字块/漏字单侧/长度不齐)
+      — 抖音实录中驱动主稿修正的分歧全部是长串型
+      (「我干了的」↔「天庭都被按」、漏字「维权」↔「维权起求」);
+    - ``"minor"``: 双侧均为单字 — 多为对照稿同音噪声
+      (夜/叶、宫/工、九/酒, 本次实录 35 处几乎无一是真错)。
+
+    分级只改报告呈现顺序, 不改裁决语义 — 单字档同样逐条列出,
+    只是归入"抽查即可"分组(单字分歧也藏过真错: 金↔进 实为「筋都抽了」)。
+    """
+    main_len = len(_norm_punct(d.main))
+    cross_len = len(_norm_punct(d.cross))
+    return "major" if main_len != 1 or cross_len != 1 else "minor"
+
+
 def diff_transcripts(main_text: str, cross_text: str) -> list[Divergence]:
     """字符级 diff 两稿, 返回分歧点列表(按出现顺序)。
 
@@ -108,9 +122,18 @@ def build_report(
     cross_model: str,
     audio_path: Optional[Path] = None,
 ) -> str:
-    """把分歧列表渲染成 markdown 复核清单(实词详列, 虚词/语气词只计数)。"""
+    """把分歧列表渲染成 markdown 复核清单。
+
+    O4 (2026-12-06 复盘): 实词分歧按 :func:`divergence_tier` 分两组 —
+    高优先(任一侧多字/漏字)置顶详列, 单字同音(多为对照稿噪声)折叠在
+    后, 只计数不逐条的虚词/语气词差异殿后。
+    """
     content = [d for d in divergences if not is_noise_divergence(d)]
     noise_count = len(divergences) - len(content)
+    major = [d for d in content if divergence_tier(d) == "major"]
+    minor = [d for d in content if divergence_tier(d) == "minor"]
+    # 编号与 JSON payload 的 index 对齐: 按 content 原序全局编号
+    index_of = {id(d): i for i, d in enumerate(content, 1)}
     lines = [
         "# 交叉校对报告",
         "",
@@ -119,7 +142,10 @@ def build_report(
     ]
     if audio_path is not None:
         lines.append(f"- **音频**: `{audio_path}`")
-    summary = f"- **分歧点**: {len(divergences)} 处(实词 {len(content)} 处"
+    summary = (
+        f"- **分歧点**: {len(divergences)} 处(实词 {len(content)} 处"
+        f" = 高优先 {len(major)} / 单字低优先 {len(minor)}"
+    )
     if noise_count:
         summary += f"; 虚词/语气词差异 {noise_count} 处只计数"
     summary += ")"
@@ -136,20 +162,32 @@ def build_report(
         else:
             lines.append("两稿实质内容一致(仅标点/分段差异), 无需人工比对。")
         return "\n".join(lines) + "\n"
-    lines.append(f"## 实词分歧({len(content)} 处, 逐条复核)")
-    lines.append("")
-    shown = content[:MAX_DIVERGENCES]
-    for i, d in enumerate(shown, 1):
-        lines.append(f"### {i}. 主稿「{d.main}」↔ 对照稿「{d.cross}」")
+
+    def _render_tier(items: list[Divergence]) -> list[str]:
+        shown = items[:MAX_DIVERGENCES]
+        out: list[str] = []
+        for d in shown:
+            idx = index_of[id(d)]
+            out.append(f"### {idx}. 主稿「{d.main}」↔ 对照稿「{d.cross}」")
+            out.append("")
+            out.append(f"> …{d.context}…")
+            out.append("")
+        if len(items) > MAX_DIVERGENCES:
+            out.append(
+                f"(其余 {len(items) - MAX_DIVERGENCES} 处实词分歧略 —"
+                " 完整清单含逐字原貌见同名 .crosscheck.json)"
+            )
+            out.append("")
+        return out
+
+    if major:
+        lines.append(f"## 高优先实词分歧({len(major)} 处, 任一侧多字/漏字/长度不齐 — 优先逐条复核)")
         lines.append("")
-        lines.append(f"> …{d.context}…")
+        lines.extend(_render_tier(major))
+    if minor:
+        lines.append(f"## 单字同音分歧({len(minor)} 处, 低优先 — 多为对照稿同音噪声, 抽查即可)")
         lines.append("")
-    if len(content) > MAX_DIVERGENCES:
-        lines.append(
-            f"(其余 {len(content) - MAX_DIVERGENCES} 处实词分歧略 —"
-            " 完整清单含逐字原貌见同名 .crosscheck.json)"
-        )
-        lines.append("")
+        lines.extend(_render_tier(minor))
     if noise_count:
         lines.append(f"## 虚词/语气词差异({noise_count} 处, 只计数不逐条)")
         lines.append("")
@@ -176,6 +214,7 @@ def divergences_to_payload(
     # 噪声判定先算一次: content/noise 计数与逐条 type 共用,
     # 谓词做正则替换, 避免每条分歧重复计算 3 次。
     noise_flags = [is_noise_divergence(d) for d in divergences]
+    tiers = [divergence_tier(d) for d in divergences]
     return {
         "main_model": main_model,
         "cross_model": cross_model,
@@ -184,21 +223,30 @@ def divergences_to_payload(
         "total": len(divergences),
         "content_count": sum(1 for flag in noise_flags if not flag),
         "noise_count": sum(noise_flags),
+        "major_count": sum(1 for t in tiers if t == "major"),
+        "minor_count": sum(1 for t in tiers if t == "minor"),
         "divergences": [
             {
                 "index": i,
                 "type": "noise" if flag else "content",
+                "tier": tier,
                 "main": d.main,
                 "cross": d.cross,
                 "context": d.context,
             }
-            for i, (d, flag) in enumerate(zip(divergences, noise_flags, strict=True), 1)
+            for i, (d, flag, tier) in enumerate(
+                zip(divergences, noise_flags, tiers, strict=True), 1
+            )
         ],
     }
 
 
-def _build_prompt(source_kind: Optional[str]) -> Optional[str]:
-    """复用 TranscribeStage 的领域模板 + 学习术语拼 prompt(与主稿一致)。"""
+def _build_prompt(source_kind: Optional[str], *, theme: Optional[str] = None) -> Optional[str]:
+    """复用 TranscribeStage 的领域模板 + 学习术语拼 prompt(与主稿一致)。
+
+    ``theme`` (O7, 2026-12-06): 必须与主稿传同一题材
+    (settings.prompt_theme), 否则主稿/对照稿 prompt 不一致会制造伪分歧。
+    """
     from types import SimpleNamespace
 
     try:
@@ -206,15 +254,12 @@ def _build_prompt(source_kind: Optional[str]) -> Optional[str]:
     except Exception:
         return None
     try:
-        # _auto_prompt 只读 ctx.source.kind; 传最小 duck-typed 桩避免为拼
-        # prompt 构造完整 PipelineContext, 这里用 cast 声明该意图。
-        stub = cast(
-            "PipelineContext",
-            SimpleNamespace(
-                source=None if source_kind is None else SimpleNamespace(kind=source_kind)
-            ),
+        # auto_prompt_for_source 只读 source.kind + theme; 传最小
+        # duck-typed 桩避免为拼 prompt 构造完整 PipelineContext。
+        stub = SimpleNamespace(
+            source=None if source_kind is None else SimpleNamespace(kind=source_kind)
         )
-        return TranscribeStage._auto_prompt(stub)
+        return TranscribeStage.auto_prompt_for_source(stub.source, theme=theme)
     except Exception:
         return None
 
@@ -245,7 +290,10 @@ def run_cross_check(pipeline: Any, result: Any, model: str) -> Optional[Path]:
     print(t("XC_RUNNING", engine=transcriber.name))
     transcription = transcriber.transcribe(
         Path(audio_path),
-        prompt=_build_prompt(getattr(result.source, "kind", None)),
+        prompt=_build_prompt(
+            getattr(result.source, "kind", None),
+            theme=getattr(getattr(pipeline, "settings", None), "prompt_theme", None),
+        ),
         progress=True,
         language=getattr(result, "language", None),
     )
@@ -272,7 +320,11 @@ def run_cross_check(pipeline: Any, result: Any, model: str) -> Optional[Path]:
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     content_count = payload["content_count"]
     noise_count = payload["noise_count"]
+    major_count = payload["major_count"]
     note = t("XC_NOTE_NOISE", noise_count=noise_count) if noise_count else ""
+    if major_count:
+        major_note = t("XC_NOTE_MAJOR", major_count=major_count)
+        note = f"{major_note}{note}"
     print(
         t(
             "XC_DONE",

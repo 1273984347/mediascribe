@@ -102,3 +102,52 @@ class TranscriptResult:
     language: Optional[str] = None
     speaker_diarization: bool = False
     duration_seconds: Optional[float] = None
+
+
+# ---------------------------------------------------------------------------
+# O5 (2026-12-06 复盘): 低置信段告警 — 破碎输出可见化
+# ---------------------------------------------------------------------------
+
+# 保守阈值: avg_logprob 介于自信(≈-0.3)与 whisper 官方回退判定(-1.0)
+# 之间取 -0.8; compression_ratio 用官方重复循环判定 2.4。只告警不改稿。
+LOW_CONFIDENCE_LOGPROB = -0.8
+LOW_COMPRESSION_RATIO = 2.4
+
+
+def flag_low_confidence_segments(
+    segments: Optional[list],
+    *,
+    logprob_threshold: float = LOW_CONFIDENCE_LOGPROB,
+    compression_ratio_threshold: float = LOW_COMPRESSION_RATIO,
+) -> list[Dict[str, Any]]:
+    """挑出 ASR 低置信段(疑似破碎输出), 供审校优先回听。
+
+    抖音实录教训: 「深识到饮食」「公牌也没飙销」这类非词串在
+    faster-whisper 侧伴随低 ``avg_logprob`` / 高 ``compression_ratio``,
+    但管线此前把两个信号直接丢弃, 破碎输出无任何告警。本函数只在
+    字段缺失/非数值时静默跳过(其他引擎/桩不带置信度是常态)。
+
+    Returns
+    -------
+    ``[{"start": ..., "text": ..., "reasons": ["avg_logprob=-0.95", ...]}]``
+    """
+    flags: list[Dict[str, Any]] = []
+    for seg in segments or []:
+        if not isinstance(seg, dict):
+            continue
+        lp = seg.get("avg_logprob")
+        cr = seg.get("compression_ratio")
+        reasons: list[str] = []
+        if isinstance(lp, (int, float)) and lp < logprob_threshold:
+            reasons.append(f"avg_logprob={lp:.2f}")
+        if isinstance(cr, (int, float)) and cr > compression_ratio_threshold:
+            reasons.append(f"compression_ratio={cr:.2f}")
+        if reasons:
+            flags.append(
+                {
+                    "start": seg.get("start"),
+                    "text": str(seg.get("text", "")).strip(),
+                    "reasons": reasons,
+                }
+            )
+    return flags

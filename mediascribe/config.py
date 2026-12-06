@@ -120,6 +120,7 @@ class Settings:
         cleanup_media: bool = False,
         allow_model_download: bool = False,
         zh_simplify: Optional[bool] = None,
+        prompt_theme: Optional[str] = None,
     ):
         # workspace 根目录：显式参数 > MEDIASCRIBE_WORKSPACE 环境变量 > 默认 ./output
         # （Docker 镜像 ENV MEDIASCRIBE_WORKSPACE=/workspace 指向挂载卷；web 层读取
@@ -227,6 +228,13 @@ class Settings:
             "MEDIASCRIBE_CLEANUP_MEDIA", ""
         ).lower() in ("1", "true", "yes", "on")
         self.allow_model_download = bool(allow_model_download)
+
+        # O7 (2026-12-06): 题材化 initial_prompt — 指定题材后, 术语库中
+        # 该题材的 prompt_only 专名词条(如 fengshen 的 李艮/九湾河/
+        # 文殊广法天尊)注入 Whisper prompt; 不指定则不注入任何题材词
+        # (普通替换条目不受影响)。主稿与 --cross-check 对照稿自动同源
+        # (cross_check 读取同一 Settings), 不会因 prompt 不一致产生伪分歧。
+        self.prompt_theme = (prompt_theme or "").strip() or None
 
         # 微信公众号 cookies：dict 优先，文件兜底
         self.wechat_cookies: Dict[str, str] = dict(wechat_cookies or {})
