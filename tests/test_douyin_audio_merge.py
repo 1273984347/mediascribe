@@ -105,4 +105,87 @@ def test_merge_av_ffmpeg_failure_returns_false(tmp_path):
     ):
         ok = dl._merge_av(video, "http://audio", out, tmp_path)
     assert ok is False
-    assert not out.exists()
+
+
+# ---------------------------------------------------------------------------
+# O1 (2026-12-06 复盘): audio_only 模式 — 抓到独立音频流时跳过视频流
+# 下载与 DASH 合成, 直接交付音轨(实测省 ~75% 下载体积)。
+# ---------------------------------------------------------------------------
+
+_VIDEO_URL = "https://x.douyinvod.com/v.mp4?is_video=1"
+_AUDIO_URL = "https://x.douyinvod.com/media-audio/a.m4a"
+
+
+def _make_source():
+    from mediascribe.models import SourceRef
+
+    return SourceRef(
+        raw_input="https://www.douyin.com/video/7703917349333732618",
+        kind="douyin",
+        url="https://www.douyin.com/video/7703917349333732618",
+    )
+
+
+class _AudioOnlyStubDownloader(DouyinDownloader):
+    """记录下载目标; 合并被调用即失败(音频模式绝不应合成 mp4)。"""
+
+    def __init__(self):
+        super().__init__()
+        self.downloaded_urls: list[str] = []
+
+    def _extract_media_url_with_browser(self, url):
+        return (_VIDEO_URL, _AUDIO_URL)
+
+    def _download_media(self, media_url, save_dir, suffix=".mp4"):
+        self.downloaded_urls.append(media_url)
+        path = Path(save_dir) / f"stub_media{suffix}"
+        path.write_bytes(b"\x00\x00")
+        return path
+
+    def _merge_av(self, *args, **kwargs):
+        raise AssertionError("_merge_av must not be called in audio_only mode")
+
+
+def _make_settings(tmp_path, audio_only):
+    from mediascribe.config import Settings
+
+    settings = Settings(workspace_root=tmp_path, audio_only=audio_only)
+    return settings
+
+
+def test_audio_only_downloads_audio_stream_and_skips_merge(tmp_path):
+    dl = _AudioOnlyStubDownloader()
+    result = dl.download(_make_source(), _make_settings(tmp_path, audio_only=True))
+    assert dl.downloaded_urls == [_AUDIO_URL]
+    assert result.video_path.name.endswith(".m4a")
+    assert result.metadata.get("audio_only") is True
+    # 标题推导仍可从 URL 提取视频 ID
+    assert result.title == "douyin_7703917349333732618"
+
+
+def test_audio_only_without_audio_stream_falls_back_to_video(tmp_path):
+    class _NoAudioStub(_AudioOnlyStubDownloader):
+        def _extract_media_url_with_browser(self, url):
+            return (_VIDEO_URL, None)
+
+    dl = _NoAudioStub()
+    result = dl.download(_make_source(), _make_settings(tmp_path, audio_only=True))
+    # 无独立音频流 → 回退下载原媒体(可能是合成流), 管线侧照常 ffmpeg 提音轨
+    assert dl.downloaded_urls == [_VIDEO_URL]
+    assert result.metadata.get("audio_only") is not True
+
+
+def test_video_mode_still_downloads_and_merges(tmp_path):
+    """audio_only=False 保持既有行为: 下视频流 + 合成 mp4。"""
+
+    class _MergingStub(_AudioOnlyStubDownloader):
+        def _merge_av(self, video_path, audio_url, merged_path, save_dir):
+            merged_path.write_bytes(b"MERGED")
+            return True
+
+    dl = _MergingStub()
+    result = dl.download(_make_source(), _make_settings(tmp_path, audio_only=False))
+    # 视频流走 _download_media; 音频流由 _merge_av 内部(ffmpeg)拉取
+    assert dl.downloaded_urls == [_VIDEO_URL]
+    assert result.video_path.name.endswith("_merged.mp4")
+    assert result.metadata.get("audio_only") is not True

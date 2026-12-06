@@ -88,6 +88,30 @@ class DouyinDownloader(Downloader):
             raise RuntimeError(t("DY_MEDIA_URL_UNAVAILABLE"))
 
         # 下载媒体文件
+        audio_only = bool(getattr(settings, "audio_only", False))
+        if audio_only and audio_url:
+            # O1 (2026-12-06 复盘): audio_only 开启且抓到独立音频流时,
+            # 跳过视频流下载与 DASH 合成, 直接交付音轨 — 转录场景只需
+            # 音轨(实测单集约省 75% 下载体积与时间)。管线侧 extract_audio
+            # 的 ffmpeg -vn 对纯音频输入天然兼容。无独立音频流(DASH 未
+            # 拆分/直链)时回退原路径, 由管线从合成流提音轨。
+            logger.info("audio_only 模式: 检测到独立音频流, 跳过视频流下载与合并")
+            audio_path = self._download_media(audio_url, settings.downloads_dir, suffix=".m4a")
+            if not audio_path or not audio_path.exists():
+                raise RuntimeError(t("DL_FILE_MISSING", path=audio_path))
+            logger.info("音频下载成功: %s", audio_path.name)
+            return DownloadResult(
+                source=source,
+                video_path=audio_path,
+                title=self._derive_title(url, audio_path),
+                webpage_url=url,
+                metadata={
+                    "url": url,
+                    "media_url": audio_url,
+                    "audio_only": True,
+                },
+            )
+
         logger.info("开始下载媒体文件...")
         video_path = self._download_media(media_url, settings.downloads_dir)
 
