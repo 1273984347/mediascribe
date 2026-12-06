@@ -45,6 +45,17 @@ precedence:
 
 ### Added
 
+- Shendiao (神雕侠侣/金庸) themed catalog (2026-12-06 郭芙场): 9 title
+  keywords + 20 prompt-only nouns, plus theme-scoped contextual replacements
+  (郭福→郭芙 / 福妹→芙妹 / 枫林渡口→风陵渡口) whose wrong forms are plausible
+  real names/places, and three SAFE_TERMS pairs (窦西帅→斗蟋蟀 / 点身钱→
+  典身钱 / 逆耳中言→逆耳忠言). Field run without any theme injected misheard
+  30+ proper nouns.
+- gen_seed_candidates column-layout robustness (2026-12-06): review-doc
+  correction tables come in multiple column layouts (with/without a
+  position column, 3-col); columns are now mapped from the header row
+  instead of fixed indices, so count columns can no longer be mistaken for
+  the corrected form.
 - Display-title cleaning (`clean_display_title`, 2026-12-06 W1): page titles
   carry hashtag runs and platform suffixes (`… #tag - 抖音`); the markdown H1
   now strips them (detection still sees the raw string, hashtags included).

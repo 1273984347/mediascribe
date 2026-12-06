@@ -118,3 +118,40 @@ class TestMain:
         mod = _load_module()
         rc = mod.main(["does-not-exist.md", "--theme", "xiyou"])
         assert rc == 1
+
+
+# ---------------------------------------------------------------------------
+# (2026-12-06 郭芙场实录) 列布局鲁棒性: 审校稿修正表存在多种列布局
+# （带位置列 4 列 / 无位置列 4 列 / 3 列），解析必须按表头映射列位，
+# 不能写死下标——否则处数列会被当成 right 生成垃圾候选（实录实锤）。
+# ---------------------------------------------------------------------------
+
+_LAYOUT_DOCS = [
+    # 布局 A: 位置|原稿|修正|依据 (唐僧场格式)
+    (
+        "| 位置 | 原稿 | 修正 | 依据 |\n|---|---|---|---|\n| 03:59 | 五方接地 | **五方揭谛** | 护法神团 |\n",
+        ("五方接地", "五方揭谛", "护法神团"),
+    ),
+    # 布局 B: 原稿|修正|处数|依据 (郭芙场 canon 表)
+    (
+        "| 原稿 | 修正 | 处数 | 依据 |\n|---|---|---|---|\n| 郭福 | **郭芙** | 多处 | 神雕郭芙 |\n",
+        ("郭福", "郭芙", "神雕郭芙"),
+    ),
+    # 布局 C: 原稿|修正|依据 (郭芙场同音表 3 列)
+    (
+        "| 原稿 | 修正 | 依据 |\n|---|---|---|\n| 这一保 | **这一宝** | 押宝语境 |\n",
+        ("这一保", "这一宝", "押宝语境"),
+    ),
+]
+
+
+@pytest.mark.parametrize("table,expected", _LAYOUT_DOCS, ids=["A-pos", "B-count", "C-3col"])
+def test_extract_candidates_robust_to_column_layouts(table, expected):
+    md = f"### 审校说明\n\n**一、canon 专名修正**\n\n{table}\n"
+    mod = _load_module()
+    cands = mod.extract_candidates(md)
+    assert len(cands) == 1
+    wrong, right, basis, kind = cands[0]
+    assert (wrong, right) == (expected[0], expected[1])
+    assert expected[2] in basis
+    assert kind == "canon"

@@ -287,16 +287,34 @@ def test_seed_prompt_terms_by_theme_wellformed():
             seen.add(term)
 
 
-@pytest.mark.parametrize("theme", ["fengshen", "xiyou"])
+@pytest.mark.parametrize("theme", ["fengshen", "xiyou", "shendiao"])
 def test_seed_covers_theme_canonical_names(theme):
     mod = _load_seed_module()
     terms = set(mod.PROMPT_TERMS_BY_THEME[theme])
     if theme == "fengshen":
         required = ("李艮", "九湾河", "文殊广法天尊", "敖丙", "陈塘关")
+    elif theme == "shendiao":  # 郭芙场 (2026-12-06)
+        required = ("郭芙", "芙妹", "耶律齐", "风陵渡口", "襄儿", "柯镇恶")
     else:  # xiyou (U5)
         required = ("孙悟空", "唐僧", "金箍棒", "花果山", "西天取经")
     for name in required:
         assert name in terms, f"{theme} 词表缺 {name}"
+
+
+def test_seed_contextual_terms_wellformed_too():
+    """CONTEXTUAL_TERMS 题材须登记 + 对合法（郭芙场回填）。"""
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "pipeline" / "seed_learned_terms.py"
+    spec = importlib.util.spec_from_file_location("seed_learned_terms_ctx", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    contextual = getattr(mod, "CONTEXTUAL_TERMS", {})
+    assert "shendiao" in contextual
+    for theme, pairs in contextual.items():
+        assert theme in THEME_KEYWORDS, f"未知题材: {theme}"
+        for wrong, right in pairs:
+            assert wrong and right and wrong != right
 
 
 # ---------------------------------------------------------------------------

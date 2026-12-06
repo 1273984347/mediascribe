@@ -47,11 +47,16 @@ def extract_candidates(md_text: str) -> list[tuple[str, str, str, str]]:
     kind: ``"canon"``（专名 → prompt_only 待粘行）或 ``"homophone"``
     （同音/惯用语 → SAFE_TERMS 替换对待粘行），由修正表上方最近的小节
     标题（``**一、…**`` 类加粗行）分流。只认含「修正」+「原稿」表头的
-    4 列 markdown 表格；表格外正文、分隔行、表头行忽略。
+    markdown 表格；表格外正文、分隔行、表头行忽略。
+
+    (2026-12-06 郭芙场实录) 列位**按表头映射**而非写死下标——修正表存在
+    多种布局（位置|原稿|修正|依据 / 原稿|修正|处数|依据 / 原稿|修正|依据），
+    写死下标会把「处数」列当 right 生成垃圾候选。basis 列缺失时取空串。
     """
     candidates: list[tuple[str, str, str, str]] = []
     in_table = False
     section = ""
+    col: dict[str, int] = {}
     for line in md_text.splitlines():
         stripped = line.strip()
         if stripped.startswith("**") and stripped.endswith("**") and len(stripped) > 4:
@@ -65,14 +70,26 @@ def extract_candidates(md_text: str) -> list[tuple[str, str, str, str]]:
         if all(set(c) <= {"-", ":", " "} for c in cells if c) and any("-" in c for c in cells):
             continue  # 分隔行 |---|---|
         if "修正" in "".join(cells) and "原稿" in "".join(cells):
-            in_table = True  # 表头行
+            in_table = True  # 表头行: 按表头文本映射列位
+            col = {}
+            for i, c in enumerate(cells):
+                if "原稿" in c:
+                    col["wrong"] = i
+                elif "修正" in c:
+                    col["right"] = i
+                elif "依据" in c:
+                    col["basis"] = i
             continue
-        if not in_table or len(cells) < 4:
+        if not in_table or "wrong" not in col or "right" not in col:
             continue
-        wrong, right, basis = (
-            _strip_markdown(cells[1]),
-            _strip_markdown(cells[2]),
-            _strip_markdown(cells[3]),
+        if len(cells) <= max(col.get("wrong", 0), col.get("right", 0)):
+            continue
+        wrong = _strip_markdown(cells[col["wrong"]])
+        right = _strip_markdown(cells[col["right"]])
+        basis = (
+            _strip_markdown(cells[col["basis"]])
+            if "basis" in col and col["basis"] < len(cells)
+            else ""
         )
         if wrong and right and wrong != right:
             candidates.append((wrong, right, basis, _section_kind(section)))
