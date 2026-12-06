@@ -610,7 +610,8 @@ class VocabDetectStage(Stage):
 
     def should_run(self, ctx: PipelineContext) -> bool:
         # L1 已命中（手动或标题）→ 不需要内容匹配
-        return ctx.audio_path is not None and not ctx.prompt_themes
+        # (getattr 防御: 旧测试桩可能缺此字段)
+        return ctx.audio_path is not None and not getattr(ctx, "prompt_themes", [])
 
     def run(self, ctx: PipelineContext) -> PipelineContext:
         try:
