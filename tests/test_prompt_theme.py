@@ -372,3 +372,103 @@ def test_display_title_prefers_web_title_over_id_base_name():
     )
     # 无 web_title 回退 base_name(旧行为)
     assert resolve_display_title("douyin_123", NS(metadata={})) == "douyin_123"
+
+
+# ---------------------------------------------------------------------------
+# W1 (2026-12-06 复盘): web_title 清洗 — 抖音页面标题带 hashtag 段与平台
+# 尾巴（「正题 #tag1 #tag2 - 抖音」），整串进成稿 H1 很脏；展示层清洗，
+# detect_theme 仍吃原始串保留 hashtag 线索。
+# ---------------------------------------------------------------------------
+
+
+def test_clean_display_title_strips_hashtags_and_platform_tail():
+    from mediascribe.markdown_builder import clean_display_title
+
+    noisy = (
+        "采访唐僧：赶走孙悟空内幕揭秘，别处听不见 #人文创作焕新计划 "
+        "#人文创意挑战赛 #aigc #西游记 #不一样的西游记 - 抖音"
+    )
+    assert clean_display_title(noisy) == "采访唐僧：赶走孙悟空内幕揭秘，别处听不见"
+    # 无 hashtag 只带平台尾巴
+    assert clean_display_title("某视频标题 - 抖音") == "某视频标题"
+    # 纯净标题原样
+    assert clean_display_title("干净的标题") == "干净的标题"
+
+
+def test_resolve_display_title_cleans_web_title(tmp_path):
+    from types import SimpleNamespace as NS
+
+    from mediascribe.markdown_builder import resolve_display_title
+
+    noisy = "采访唐僧：赶走孙悟空内幕揭秘 #西游记 #aigc - 抖音"
+    downloaded = NS(metadata={"web_title": noisy})
+    assert resolve_display_title("douyin_123", downloaded) == "采访唐僧：赶走孙悟空内幕揭秘"
+    # 全 hashtag 清洗后为空 → 回退 base_name
+    downloaded2 = NS(metadata={"web_title": "#aigc #西游记 - 抖音"})
+    assert resolve_display_title("douyin_123", downloaded2) == "douyin_123"
+
+
+# ---------------------------------------------------------------------------
+# W2 (2026-12-06 复盘): ASR 启动前 RAM fail-fast — 唐僧场实录中守卫在
+# ASR 运行中置位取消, 整轮模型加载+解码白算后在检查点被拒; 启动前
+# 一次性预检把拒绝提前到烧 GPU 之前。
+# ---------------------------------------------------------------------------
+
+
+def test_check_startup_ram_thresholds(monkeypatch):
+    import mediascribe.runtime_guard as rg
+
+    monkeypatch.setattr(rg, "ram_available_mb", lambda: 100)
+    assert rg.check_startup_ram() == 100
+    monkeypatch.setattr(rg, "ram_available_mb", lambda: 600)
+    assert rg.check_startup_ram() is None
+    # 熔断线边界: 恰好等于线 → 不算低于
+    monkeypatch.setattr(rg, "ram_available_mb", lambda: 512)
+    assert rg.check_startup_ram() is None
+    # 探测不可用 (None) → fail-open
+    monkeypatch.setattr(rg, "ram_available_mb", lambda: None)
+    assert rg.check_startup_ram() is None
+
+
+def _settings_for(tmp_path, **kw):
+    from mediascribe.config import Settings
+
+    return Settings(workspace_root=tmp_path, **kw)
+
+
+def test_transcribe_stage_rejects_startup_when_ram_low(monkeypatch, tmp_path):
+    # pipeline_stages 顶层 from-import 已绑定名字, patch 必须打在消费方
+    import mediascribe.pipeline_stages as ps_mod
+    import mediascribe.runtime_guard as rg
+    from mediascribe.pipeline_stages import PipelineContext, TranscribeStage
+    from mediascribe.runtime_guard import ResourcePressureError
+
+    monkeypatch.setattr(ps_mod, "check_startup_ram", lambda: 16)
+    settings = _settings_for(tmp_path)
+    settings.prompt_theme = None
+    ctx = PipelineContext(settings=settings, source_input="x")
+    ctx.audio_path = tmp_path / "a.wav"
+    ctx.raise_if_cancelled = lambda: None
+    with pytest.raises(ResourcePressureError) as exc:
+        TranscribeStage(transcriber=None).run(ctx)
+    assert "16" in str(exc.value)
+
+
+def test_transcribe_stage_startup_check_passes_when_ram_ok(monkeypatch, tmp_path):
+    """RAM 达标时不拦截, 走原路径(fake transcriber 在后续调用处才需要)。"""
+    import mediascribe.pipeline_stages as ps_mod
+    import mediascribe.runtime_guard as rg
+    from mediascribe.pipeline_stages import PipelineContext, TranscribeStage
+    from mediascribe.runtime_guard import ResourcePressureError
+
+    monkeypatch.setattr(ps_mod, "check_startup_ram", lambda: None)
+    settings = _settings_for(tmp_path)
+    ctx = PipelineContext(settings=settings, source_input="x")
+    ctx.audio_path = tmp_path / "a.wav"
+    ctx.raise_if_cancelled = lambda: None
+    ctx.language = None
+    # RAM 通过后走到 prompt 构建/账本等后续逻辑 — 用 None transcriber 触发
+    # 下一个 AttributeError 即证明未被 RAM 检查拦截
+    with pytest.raises(Exception) as exc:
+        TranscribeStage(transcriber=None).run(ctx)
+    assert not isinstance(exc.value, ResourcePressureError)

@@ -74,7 +74,7 @@ from .models import (
     TranscriptResult,
     flag_low_confidence_segments,
 )
-from .runtime_guard import ResourcePressureError, RuntimeMonitor
+from .runtime_guard import RAM_ABORT_MB, ResourcePressureError, RuntimeMonitor, check_startup_ram
 from .transcribers import Transcriber
 from .transcribers.base import SegmentCallback
 from .zh_normalize import simplified_initial_prompt
@@ -611,6 +611,14 @@ class TranscribeStage(Stage):
         # threading 原语实现,与 event loop 无关(AsyncPipeline 的
         # asyncio.Semaphore 至此退化为纯调度参数)。等预算期间被取消
         # (cancel_event 置位)→ 协作式退出。
+        # W2 (2026-12-06 复盘): ASR 启动前一次性 RAM 预检 — 唐僧场实录中
+        # 守卫在 ASR 运行中才置位取消, 整轮加载+解码白算后在检查点被拒;
+        # 启动前把拒绝提前到烧 GPU 之前 (fail-open: psutil 不可用不拦截)。
+        low_ram = check_startup_ram()
+        if low_ram is not None:
+            raise ResourcePressureError(
+                t("STAGE_STARTUP_RAM_LOW", available=low_ram, abort=RAM_ABORT_MB)
+            )
         ledger = get_vram_ledger()
         slot_mb = ledger.slot_for(self._transcriber, ctx.settings)
         acquired = ledger.acquire(slot_mb, cancel_event=ctx.cancel_event) if slot_mb else True

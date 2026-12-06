@@ -1856,6 +1856,13 @@ Environment variables:
         "en": " ({major_count} major-priority — multi-char/missing-word, review first)",
         "zh": "（高优先 {major_count} 处 — 多字/漏字, 优先复核）",
     }
+    STAGE_STARTUP_RAM_LOW = {
+        "en": (
+            "not enough system RAM to start ASR: {available} MiB available < "
+            "abort line {abort} MiB — free memory or lower the model tier and retry"
+        ),
+        "zh": "系统可用内存不足，拒绝启动 ASR：{available} MiB < 熔断线 {abort} MiB——请释放内存或降低模型档位后重试",
+    }
     XC_DONE = {
         "en": "🔍 cross-check done: {count} content divergence(s){note} -> {name}",
         "zh": "🔍 交叉校对完成: 实词分歧 {count} 处{note} -> {name}",

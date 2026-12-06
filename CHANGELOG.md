@@ -45,6 +45,20 @@ precedence:
 
 ### Added
 
+- Display-title cleaning (`clean_display_title`, 2026-12-06 W1): page titles
+  carry hashtag runs and platform suffixes (`… #tag - 抖音`); the markdown H1
+  now strips them (detection still sees the raw string, hashtags included).
+  All-hashtag titles fall back to the file-name stem.
+- Startup RAM guard (`check_startup_ram`, 2026-12-06 W2): one lightweight
+  psutil sample before ASR starts; below the 512 MiB abort line the stage
+  raises `ResourcePressureError` before any GPU work, instead of latching a
+  cancel that only lands after the whole transcription (observed wasted run).
+- Seed-candidate generator (`scripts/pipeline/gen_seed_candidates.py`,
+  2026-12-06 W4): parses a review doc's correction tables into paste-ready
+  seed fragments — canon proper nouns → `PROMPT_TERMS_BY_THEME` prompt-only
+  lines, homophone/idiom fixes → `SAFE_TERMS` replacement pairs — skipping
+  entries already in the term library. Closes the loop for prompt-only nouns
+  that the U3 conservative gate deliberately routes to manual review.
 - Douyin web-title capture (2026-12-06 field-verification fix): the Playwright
   resolution now also grabs `page.title()` and stores it in
   `metadata["web_title"]`. Before this, `DownloadResult.title` was a

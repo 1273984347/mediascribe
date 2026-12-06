@@ -151,6 +151,42 @@ GPU_TEMP_ABORT_C = 92.0
 
 
 # ---------------------------------------------------------------------------
+# W2 (2026-12-06 复盘): ASR 启动前 RAM 预检 — fail-fast
+# ---------------------------------------------------------------------------
+
+
+def ram_available_mb() -> Optional[int]:
+    """当前可用系统 RAM (MB); psutil 不可用返回 None (调用方 fail-open)。
+
+    不走 :func:`snapshot` — 那会连带 import torch (秒级), 启动预检只需
+    一个内存数字, 轻量直查 psutil。
+    """
+    try:
+        import psutil  # type: ignore
+
+        return int(psutil.virtual_memory().available / 1024 / 1024)
+    except Exception:
+        return None
+
+
+def check_startup_ram(abort_mb: int = RAM_ABORT_MB) -> Optional[int]:
+    """ASR 启动前一次性 RAM 预检 (W2, 2026-12-06)。
+
+    唐僧场实录: 守卫在 ASR 运行中才置位取消, 整轮模型加载+解码白算后
+    于检查点被拒——启动前把拒绝提前到烧 GPU 之前。
+
+    Returns
+    -------
+    低于 ``abort_mb`` 时返回当前可用 MB (调用方 fail-fast);
+    达标或探测不可用返回 None (fail-open, 与守卫探测哲学一致)。
+    """
+    available = ram_available_mb()
+    if available is not None and 0 < available < abort_mb:
+        return available
+    return None
+
+
+# ---------------------------------------------------------------------------
 # 硬件探测
 # ---------------------------------------------------------------------------
 

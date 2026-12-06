@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -25,6 +26,7 @@ from .zh_normalize import normalize_text
 
 __all__ = [
     "build_markdown",
+    "clean_display_title",
     "format_timestamp",
     "group_segments_into_paragraphs",
     "split_into_paragraphs",
@@ -42,6 +44,34 @@ _PLATFORM_LABELS: Dict[str, str] = {
     "video": "本地视频",
     "audio": "本地音频",
 }
+
+# W1 (2026-12-06 复盘): 页面标题清洗 — 抖音页面标题形如
+# 「正题 #tag1 #tag2 - 抖音」, hashtag 段与平台尾巴不进成稿 H1。
+# 检测侧 (pipeline_stages._apply_prompt_theme) 仍吃原始串, hashtag 线索保留。
+_HASHTAG_RUN_RE = re.compile(r"\s#.*$", re.DOTALL)  # 正文中首个 hashtag 起整段截断
+_LEADING_HASHTAGS_RE = re.compile(r"^(?:\s*#\S+)+\s*")  # 标题以 hashtag 开头(纯标签串)
+_PLATFORM_TAIL_RE = re.compile(
+    r"[\s\-–—]*[-–—]\s*(抖音|YouTube|哔哩哔哩|bilibili|小红书|TikTok|微信公众号|腾讯视频)\s*$"
+)
+
+
+def clean_display_title(title: str) -> str:
+    """清洗平台页面标题供成稿 H1 使用 (W1, 2026-12-06)。
+
+    规则: 剥平台尾巴（如「- 抖音」）→ 从正文中首个 hashtag (`` #``) 起
+    整段截断 → 剥标题开头的纯 hashtag 串 → 去首尾空白与残留连接符。
+    全部剥空返回空串（调用方回退 base_name）。只影响展示;
+    检测/溯源仍用原始串。
+    """
+    text = str(title or "").strip()
+    if not text:
+        return ""
+    text = _PLATFORM_TAIL_RE.sub("", text)
+    text = _HASHTAG_RUN_RE.sub("", text)
+    text = _LEADING_HASHTAGS_RE.sub("", text)
+    text = text.strip().strip("-–—·|").strip()
+    return text
+
 
 # 正文单段目标字符数 / 硬上限 / 长停顿阈值 / 长停顿换段的最小字数
 _PARAGRAPH_TARGET_CHARS = 450
@@ -200,13 +230,15 @@ def resolve_display_title(base_name: str, downloaded: Any = None) -> str:
     (2026-12-06) 抖音路径真实标题在 ``metadata["web_title"]``
     (Playwright page.title() 抓取); DownloadResult.title 是 URL 推导
     的数字 ID, 只作文件命名, 不作展示标题。
+    (W1, 2026-12-06) 真实标题过 :func:`clean_display_title` 清洗 —
+    hashtag 段与平台尾巴不进成稿; 清洗后为空则回退 base_name。
     """
     meta: Dict[str, Any] = {}
     if downloaded is not None:
         meta = getattr(downloaded, "metadata", None) or {}
-    title = str(meta.get("title") or "").strip()
+    title = clean_display_title(str(meta.get("title") or ""))
     if not title:
-        title = str(meta.get("web_title") or "").strip()
+        title = clean_display_title(str(meta.get("web_title") or ""))
     if title:
         return title
     return str(base_name or "转录结果").strip()
