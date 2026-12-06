@@ -641,7 +641,21 @@ class TestVocabDetectStage:
         assert stage.should_run(ctx) is False
 
     def test_run_matches_themes_from_first_pass(self, monkeypatch, tmp_path):
+        # 密封: match_vocab 依赖本机 learned_terms.json (CI 没有) → monkeypatch
+        from mediascribe.learn import MatchVocabResult
         from mediascribe.pipeline_stages import VocabDetectStage
+
+        monkeypatch.setattr(
+            learn_module,
+            "match_vocab",
+            lambda text, **kw: MatchVocabResult(
+                themes=["shendiao"],
+                inject_nouns=["郭芙", "芙妹", "耶律齐"],
+                record_nouns=[],
+                scores={"shendiao": 3},
+                noun_themes=dict.fromkeys(("郭芙", "芙妹", "耶律齐"), "shendiao"),
+            ),
+        )
 
         class _FakeTranscriber:
             def transcribe(self, audio_path, *, prompt=None, progress=None, language=None, **kw):
@@ -828,12 +842,26 @@ def test_get_prompt_terms_vocab_nouns_override(tmp_path):
     assert "旧词" in rights
 
 
-def test_vocab_stage_sets_vocab_nouns(tmp_path):
+def test_vocab_stage_sets_vocab_nouns(monkeypatch, tmp_path):
+    from mediascribe.learn import MatchVocabResult
     from mediascribe.pipeline_stages import VocabDetectStage
 
     class _FakeTranscriber:
         def transcribe(self, audio_path, *, prompt=None, progress=None, language=None, **kw):
             return {"text": "芙妹昨天骂了耶律齐 郭芙很生气", "segments": []}
+
+    # 密封: match_vocab 依赖本机 learned_terms.json (CI 没有) → monkeypatch
+    monkeypatch.setattr(
+        learn_module,
+        "match_vocab",
+        lambda text, **kw: MatchVocabResult(
+            themes=["shendiao"],
+            inject_nouns=["郭芙", "芙妹", "耶律齐"],
+            record_nouns=[],
+            scores={"shendiao": 3},
+            noun_themes=dict.fromkeys(("郭芙", "芙妹", "耶律齐"), "shendiao"),
+        ),
+    )
 
     stage = VocabDetectStage(transcriber_factory=lambda: _FakeTranscriber())
     settings = Settings(workspace_root=tmp_path)
