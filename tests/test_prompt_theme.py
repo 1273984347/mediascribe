@@ -353,3 +353,22 @@ def test_prompt_terms_cap_combined_at_40(tmp_path):
     assert rights[:7] == ["文殊广法天尊", "李靖", "陈塘关", "九湾河", "敖丙", "李艮"][:7][
         ::-1
     ] or set(rights[:7]) == {"文殊广法天尊", "李靖", "陈塘关", "九湾河", "敖丙", "李艮", "太乙真人"}
+
+
+# ---------------------------------------------------------------------------
+# (2026-12-06 修复) 抖音真实标题链路: web_title → display_title
+# ---------------------------------------------------------------------------
+
+
+def test_display_title_prefers_web_title_over_id_base_name():
+    from types import SimpleNamespace as NS
+
+    from mediascribe.markdown_builder import resolve_display_title
+
+    downloaded = NS(metadata={"web_title": "采访唐僧：赶走孙悟空内幕揭秘"})
+    assert (
+        resolve_display_title("douyin_7707250927119387938", downloaded)
+        == "采访唐僧：赶走孙悟空内幕揭秘"
+    )
+    # 无 web_title 回退 base_name(旧行为)
+    assert resolve_display_title("douyin_123", NS(metadata={})) == "douyin_123"

@@ -240,6 +240,20 @@ class TestDownloadStage(unittest.TestCase):
         ctx = s.run(self._dl_ctx())
         self.assertIsNone(ctx.prompt_theme)
 
+    def test_run_resolves_prompt_theme_from_web_title_metadata(self):
+        """douyin 路径真实标题在 metadata["web_title"](2026-12-06 修复)——
+        DownloadResult.title 是 URL 推导 ID, 只有 web_title 能命中题材。"""
+        fake_dl = mock.MagicMock(name="StaticDownloader")
+        fake_dl.download.return_value = DownloadResult(
+            source=_url_fake_source(),
+            video_path=Path("/tmp/v.mp4"),
+            title="douyin_7707250927119387938",
+            metadata={"web_title": "采访唐僧：赶走孙悟空内幕揭秘"},
+        )
+        s = DownloadStage(downloader=fake_dl)
+        ctx = s.run(self._dl_ctx())
+        self.assertEqual(ctx.prompt_theme, "xiyou")
+
     def test_run_manual_prompt_theme_overrides_title(self):
         """settings.prompt_theme 手动值优先, 标题不命中也生效。"""
         settings = _fake_settings(Path("/tmp"))

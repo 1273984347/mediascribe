@@ -34,7 +34,8 @@ class TestDouyinNoPlaywrightFallback:
         # 抛 ImportError —— 无论环境里是否真的装了 playwright
         with patch.dict(sys.modules, {"playwright": None, "playwright.sync_api": None}):
             result = d._extract_media_url_with_browser("https://www.douyin.com/video/1")
-        assert result == (None, None)
+        # 2026-12-06: 返回三元组 (media_url, audio_url, web_title)
+        assert result == (None, None, None)
 
     def test_download_raises_cleanly_when_no_media_url(self, tmp_path):
         from mediascribe.config import Settings
@@ -42,7 +43,7 @@ class TestDouyinNoPlaywrightFallback:
         from mediascribe.models import SourceRef
 
         d = DouyinDownloader()
-        with patch.object(d, "_extract_media_url_with_browser", return_value=(None, None)):
+        with patch.object(d, "_extract_media_url_with_browser", return_value=(None, None, None)):
             with pytest.raises(RuntimeError, match="媒体 URL|media URL"):
                 d.download(
                     SourceRef(raw_input="x", kind="douyin", url="https://www.douyin.com/video/1"),

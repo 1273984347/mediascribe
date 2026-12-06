@@ -195,11 +195,18 @@ def split_into_paragraphs(text: str) -> List[str]:
 
 
 def resolve_display_title(base_name: str, downloaded: Any = None) -> str:
-    """H1 标题：优先平台元数据真实标题，回退 base_name。"""
+    """H1 标题：优先平台元数据真实标题，回退 base_name。
+
+    (2026-12-06) 抖音路径真实标题在 ``metadata["web_title"]``
+    (Playwright page.title() 抓取); DownloadResult.title 是 URL 推导
+    的数字 ID, 只作文件命名, 不作展示标题。
+    """
     meta: Dict[str, Any] = {}
     if downloaded is not None:
         meta = getattr(downloaded, "metadata", None) or {}
     title = str(meta.get("title") or "").strip()
+    if not title:
+        title = str(meta.get("web_title") or "").strip()
     if title:
         return title
     return str(base_name or "转录结果").strip()

@@ -45,6 +45,17 @@ precedence:
 
 ### Added
 
+- Douyin web-title capture (2026-12-06 field-verification fix): the Playwright
+  resolution now also grabs `page.title()` and stores it in
+  `metadata["web_title"]`. Before this, `DownloadResult.title` was a
+  URL-derived numeric ID, so theme auto-detection had nothing to match on
+  (field run: `prompt_theme=None`) and the markdown display title showed the
+  ID instead of the real video title. `resolve_display_title` falls back to
+  `web_title`.
+- Xiyou themed prompt catalog expansion (2026-12-06 review backfill): added
+  五方揭谛 / 四值功曹 / 护教伽蓝 / 四圣试禅心 / 金池长老 — proper nouns the
+  field run misheard outside the previous vocabulary, canon-verified against
+  《西游记》.
 - Themed term prompts (`--prompt-theme`, 2026-12-06): theme-tagged prompt-only
   proper nouns (e.g. `fengshen`: 李艮/九湾河/文殊广法天尊) are injected into the
   Whisper initial prompt only when the theme matches; they never auto-replace

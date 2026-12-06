@@ -134,7 +134,7 @@ class _AudioOnlyStubDownloader(DouyinDownloader):
         self.downloaded_urls: list[str] = []
 
     def _extract_media_url_with_browser(self, url):
-        return (_VIDEO_URL, _AUDIO_URL)
+        return (_VIDEO_URL, _AUDIO_URL, "采访唐僧：赶走孙悟空内幕揭秘")
 
     def _download_media(self, media_url, save_dir, suffix=".mp4"):
         self.downloaded_urls.append(media_url)
@@ -166,13 +166,24 @@ def test_audio_only_downloads_audio_stream_and_skips_merge(tmp_path):
 def test_audio_only_without_audio_stream_falls_back_to_video(tmp_path):
     class _NoAudioStub(_AudioOnlyStubDownloader):
         def _extract_media_url_with_browser(self, url):
-            return (_VIDEO_URL, None)
+            return (_VIDEO_URL, None, "网页标题")
 
     dl = _NoAudioStub()
     result = dl.download(_make_source(), _make_settings(tmp_path, audio_only=True))
     # 无独立音频流 → 回退下载原媒体(可能是合成流), 管线侧照常 ffmpeg 提音轨
     assert dl.downloaded_urls == [_VIDEO_URL]
     assert result.metadata.get("audio_only") is not True
+
+
+def test_download_captures_web_title_into_metadata(tmp_path):
+    """douyin 解析 (2026-12-06 修复): Playwright 页面真实标题随
+    DownloadResult.metadata["web_title"] 落盘 — 供题材自动检测与
+    成稿 display_title 使用(此前只有 URL 推导的数字 ID, 题材
+    detect_theme 无字可命中)。文件命名 title 保持 ID 推导不变。"""
+    dl = _AudioOnlyStubDownloader()
+    result = dl.download(_make_source(), _make_settings(tmp_path, audio_only=True))
+    assert result.metadata.get("web_title") == "采访唐僧：赶走孙悟空内幕揭秘"
+    assert result.title == "douyin_7703917349333732618"  # 文件命名仍走 ID
 
 
 def test_video_mode_still_downloads_and_merges(tmp_path):

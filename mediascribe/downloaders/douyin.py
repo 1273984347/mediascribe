@@ -71,13 +71,14 @@ class DouyinDownloader(Downloader):
 
         # 首先检查是否是直接的 douyinvod 媒体链接
         audio_url: Optional[str] = None
+        web_title: Optional[str] = None
         if host_matches(url, ("douyinvod.com",)):
             logger.info("检测到直接媒体链接")
             media_url: Optional[str] = url
         else:
-            # 尝试使用浏览器工具获取真实媒体 URL
+            # 尝试使用浏览器工具获取真实媒体 URL + 页面标题
             logger.info("使用浏览器工具解析抖音视频...")
-            media_url, audio_url = self._extract_media_url_with_browser(url)
+            media_url, audio_url, web_title = self._extract_media_url_with_browser(url)
 
         if not media_url:
             logger.warning("无法自动获取媒体 URL")
@@ -109,6 +110,7 @@ class DouyinDownloader(Downloader):
                     "url": url,
                     "media_url": audio_url,
                     "audio_only": True,
+                    **({"web_title": web_title} if web_title else {}),
                 },
             )
 
@@ -144,6 +146,7 @@ class DouyinDownloader(Downloader):
             metadata={
                 "url": url,
                 "media_url": media_url,
+                **({"web_title": web_title} if web_title else {}),
             },
         )
 
@@ -165,7 +168,9 @@ class DouyinDownloader(Downloader):
             return stem
         return f"douyin_{stem}"
 
-    def _extract_media_url_with_browser(self, url: str) -> tuple[Optional[str], Optional[str]]:
+    def _extract_media_url_with_browser(
+        self, url: str
+    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
         """使用 Playwright 浏览器自动化提取真实媒体 URL。
 
         v3.2.0e: Playwright 解析失败时重试最多 ``_PLAYWRIGHT_MAX_ATTEMPTS`` 次。
@@ -176,23 +181,27 @@ class DouyinDownloader(Downloader):
         2. 拦截所有 ``douyinvod.com`` 响应 URL
         3. 等待 DOMContentLoaded + 5s 额外时间
         4. 取第一个匹配的 douyinvod 链接
+        5. (2026-12-06) 顺带抓 ``page.title()`` 作真实网页标题 —
+           此前 DownloadResult.title 只有 URL 推导的数字 ID, 题材
+           自动检测(detect_theme)与成稿 display_title 无字可命中。
 
-        返回 ``(media_url, audio_url)``；如果 playwright 未安装或解析失败，
-        返回 ``(None, None)``（调用方可回退到 yt-dlp）。
+        返回 ``(media_url, audio_url, web_title)``；如果 playwright 未安装
+        或解析失败，返回 ``(None, None, None)``（调用方可回退到 yt-dlp）。
         """
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
             logger.warning("Playwright 未安装,无法使用浏览器自动化")
             logger.warning("安装: pip install playwright && playwright install chromium")
-            return (None, None)
+            return (None, None, None)
 
         last_error: Optional[Exception] = None
         for attempt in range(1, _PLAYWRIGHT_MAX_ATTEMPTS + 1):
             try:
-                media_urls = self._try_playwright_capture(sync_playwright, url)
+                media_urls, web_title = self._try_playwright_capture(sync_playwright, url)
                 if media_urls:
-                    return self._pick_best_urls(media_urls)
+                    media, audio = self._pick_best_urls(media_urls)
+                    return media, audio, (web_title or None)
                 logger.warning(
                     "Playwright 尝试 %d/%d 未捕获到 douyinvod 媒体链接",
                     attempt,
@@ -211,12 +220,18 @@ class DouyinDownloader(Downloader):
 
         if last_error:
             logger.warning("Playwright 全部 %d 次尝试均失败", _PLAYWRIGHT_MAX_ATTEMPTS)
-        return (None, None)
+        return (None, None, None)
 
     @staticmethod
-    def _try_playwright_capture(sync_playwright, url: str) -> list[str]:
-        """单次 Playwright 抓取尝试，返回捕获的 douyinvod URL 列表。"""
+    def _try_playwright_capture(sync_playwright, url: str) -> tuple[list[str], str]:
+        """单次 Playwright 抓取尝试，返回 (捕获的 douyinvod URL 列表, 页面标题)。
+
+        (2026-12-06) 标题取 ``page.title()`` — 抖音页面标题即视频文案
+        （如「采访唐僧：赶走孙悟空内幕揭秘」），是题材自动检测与成稿
+        展示标题的唯一真实来源；抓取失败返回空串, 绝不影响媒体 URL。
+        """
         media_urls: list[str] = []
+        page_title = ""
 
         def handle_response(response):
             rurl = response.url
@@ -238,11 +253,15 @@ class DouyinDownloader(Downloader):
                 page.on("response", handle_response)
                 page.goto(url, wait_until="domcontentloaded", timeout=20000)
                 page.wait_for_timeout(_PLAYWRIGHT_WAIT_MS)
+                try:
+                    page_title = str(page.title() or "").strip()
+                except Exception:  # noqa: BLE001 — 标题失败不影响媒体抓取
+                    page_title = ""
             finally:
                 browser.close()
 
         # 保序去重
-        return list(dict.fromkeys(media_urls))
+        return list(dict.fromkeys(media_urls)), page_title
 
     @staticmethod
     def _separate_streams(urls: list[str]) -> tuple[list[str], list[str]]:

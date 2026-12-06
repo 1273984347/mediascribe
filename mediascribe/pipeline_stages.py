@@ -462,19 +462,26 @@ class DownloadStage(Stage):
 
         结果写入 ``ctx.prompt_theme``(TranscribeStage 注入题材专名、
         metadata 落盘供 cross_check 同源复用)。任何失败不阻塞下载。
+
+        (2026-12-06 修复) 真实页面标题从 ``metadata["web_title"]`` 取 —
+        抖音路径 DownloadResult.title 是 URL 推导的数字 ID, 纯 ID 无字
+        可命中题材; web_title 由 douyin Playwright 解析时抓取。
         """
         try:
             from .learn import detect_theme
 
+            web_title = ""
+            if ctx.downloaded is not None:
+                web_title = str((ctx.downloaded.metadata or {}).get("web_title") or "")
             theme = getattr(ctx.settings, "prompt_theme", None) or detect_theme(
-                title, ctx.source_input
+                title, web_title, ctx.source_input
             )
             if theme:
                 ctx.prompt_theme = theme
                 logger.info(
-                    "术语 prompt 题材: %s%s",
+                    "术语 prompt 题材: %s(%s)",
                     theme,
-                    "(手动)" if getattr(ctx.settings, "prompt_theme", None) else "(按标题自动命中)",
+                    "手动" if getattr(ctx.settings, "prompt_theme", None) else "按标题自动命中",
                 )
         except Exception:  # noqa: BLE001 — 题材解析绝不阻塞下载
             logger.debug("prompt theme detection failed", exc_info=True)
