@@ -927,7 +927,7 @@ def _run_clip(argv: List[str]) -> int:
 
     audio = Path(args.audio)
     if not audio.is_file():
-        print(f"音频不存在: {audio}", file=sys.stderr)
+        print(t("CLIP_AUDIO_MISSING", path=str(audio)), file=sys.stderr)
         return 1
 
     from .audio_utils import extract_clip, parse_timestamp_arg
@@ -942,9 +942,9 @@ def _run_clip(argv: List[str]) -> int:
     try:
         result = extract_clip(audio, start, float(args.sec), out)
     except Exception as exc:  # noqa: BLE001 — ffmpeg 失败给友好提示
-        print(f"裁剪失败: {exc}", file=sys.stderr)
+        print(t("CLIP_CUT_FAILED", reason=str(exc)), file=sys.stderr)
         return 1
-    print(f"回听片段已生成: {result}（{args.sec}s @ {args.at}）")
+    print(t("CLIP_DONE", path=str(result), sec=args.sec, at=args.at))
     return 0
 
 

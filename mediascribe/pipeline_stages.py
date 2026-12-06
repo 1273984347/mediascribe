@@ -246,6 +246,12 @@ class PipelineContext:
     # ——注入以此为队首, 未命中词目不进 prompt。空表 = L1 纯标题路径（题材
     # 全表注入, 旧行为）。
     vocab_nouns: List[str] = field(default_factory=list)
+    # 二轮评审 (2026-12-07): 中区近音词目（sim 0.65~0.85）与降级词表词目——
+    # 只记录不注入，转语音纠错兜底（corrector 词源）。
+    vocab_record: List[str] = field(default_factory=list)
+    # 路径二 (2026-12-07): 语音键门控纠错的替换提议（审计轨迹, 随 metadata
+    # 落盘）——[[start, old, new], ...]，题材命中作用域内默认启用。
+    phonetic_fixes: List[List[object]] = field(default_factory=list)
 
     # 控制
     cancel_event: Optional[threading.Event] = field(default=None)
@@ -626,17 +632,22 @@ class VocabDetectStage(Stage):
         text = str((transcription or {}).get("text") or "").strip()
         if not text:
             return
-        from .learn import match_vocab
+        from .learn import adjudicate_vocab, match_vocab
 
-        matched, vocab_nouns = match_vocab(text)
-        if matched:
-            ctx.prompt_themes = matched
-            ctx.prompt_theme = matched[0]
-            ctx.vocab_nouns = vocab_nouns
+        # 路径三门禁/裁决分离: match_vocab 收窄候选, adjudicate 消歧
+        web_title = ""
+        if ctx.downloaded is not None:
+            web_title = str((ctx.downloaded.metadata or {}).get("web_title") or "")
+        result = adjudicate_vocab(match_vocab(text), text=text, title=web_title or ctx.source_input)
+        if result.themes:
+            ctx.prompt_themes = result.themes
+            ctx.prompt_theme = result.themes[0]
+            ctx.vocab_nouns = result.inject_nouns
+            ctx.vocab_record = result.record_nouns
             logger.info(
                 "题材内容匹配(L2): %s（注入 %d 词目 / small 首转 %d 字）",
-                ",".join(matched),
-                len(vocab_nouns),
+                ",".join(result.themes),
+                len(result.inject_nouns),
                 len(text),
             )
 
@@ -1061,6 +1072,8 @@ class AssembleStage(Stage):
             "prompt_themes": list(ctx.prompt_themes),
             # 路径一 (2026-12-07): 内容证据词目落盘 — cross_check 同源注入
             "vocab_nouns": list(ctx.vocab_nouns),
+            # 路径二 (2026-12-07): 语音纠错替换审计轨迹
+            "phonetic_fixes": ctx.phonetic_fixes,
             "llm_post_process": {
                 "status": llm_status,
                 "model": llm_model,
@@ -1101,9 +1114,31 @@ class AssembleStage(Stage):
             themes = list(getattr(ctx, "prompt_themes", None) or [])
             if not themes and ctx.prompt_theme:
                 themes = [ctx.prompt_theme]
-            return post_process_transcript(text, themes=themes)
+            text = post_process_transcript(text, themes=themes)
         except Exception:
             return text
+        # 路径二 (2026-12-07): 语音键门控纠错——题材命中作用域内默认启用
+        # （红线结构性成立: 无题材=无词表=零操作; 两场实录评估 precision 1.00,
+        # 详见 output/reports/2026-12-07-guofu-verification-retro.md 附记）。
+        # 提议随 metadata 落盘供审计。
+        if themes:
+            try:
+                from .learn import theme_vocab_nouns
+                from .phonetic_correct import phonetic_correct
+
+                vocab = theme_vocab_nouns(themes)
+                corrected, fixes = phonetic_correct(text, vocab)
+                if fixes:
+                    text = corrected
+                    ctx.phonetic_fixes = [[f.start, f.old, f.new, f.term] for f in fixes]
+                    logger.warning(
+                        "语音键纠错: %d 处替换（题材 %s）— 审校注意核对",
+                        len(fixes),
+                        ",".join(themes),
+                    )
+            except Exception:  # noqa: BLE001 — 纠错失败不阻塞交付
+                logger.debug("phonetic correction failed", exc_info=True)
+        return text
 
     @staticmethod
     def _collapse_repeats(text: str) -> tuple:

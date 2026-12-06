@@ -354,13 +354,38 @@ def test_prompt_terms_themed_first_then_recency(tmp_path):
     pos_ligen = themed_prompt.index("李艮")
     pos_new = themed_prompt.index("新词")
     pos_old = themed_prompt.index("旧词")
-    # 题材词居首, 其余按 recency
-    assert pos_ligen < pos_new < pos_old
+    # 题材词为最高优先 → 排术语串**末尾**（近音频, 抗 224-token 截断）;
+    # 普通词 recency 在前
+    assert pos_old < pos_new < pos_ligen
 
-    # 无题材: 题材词不出现, 纯 recency
+    # 无题材: 题材词不出现, 纯 recency（普通词低优先在前, 新词高优先在后）
     plain = get_prompt_terms(path=store)
     assert "李艮" not in plain
-    assert plain.index("新词") < plain.index("旧词")
+    assert plain.index("旧词") < plain.index("新词")
+
+
+def test_prompt_terms_themed_last_under_budget(tmp_path):
+    """预算管理: 默认 90 字符≈90 token, 术语按优先级贪心填充, 超预算整词
+    放弃——高优先（题材专名）保留在末尾。"""
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    long_name = "很长很长很长很长很长很长的普通词目"
+    db.terms[db._key("错甲", long_name)] = Correction(
+        wrong="错甲", right=long_name, count=1, confirmed=True
+    )
+    db.terms[db._key("", "李艮")] = Correction(
+        wrong="", right="李艮", count=1, confirmed=True, prompt_only=True, theme="fengshen"
+    )
+    _save_db(db, store)
+    prompt = get_prompt_terms(path=store, theme="fengshen")  # 默认预算 90: 两词都装下
+    body = prompt.split("：", 1)[1]
+    rights = [t for t in body.split("、") if t]
+    # 高优先题材词排**末尾**; 低优先长普通词在前
+    assert rights == [long_name, "李艮"]
+    # 预算收紧到 5 字符: 长普通词放弃, 高优先题材词保留
+    tight = get_prompt_terms(path=store, theme="fengshen", budget_chars=5)
+    tight_body = tight.split("：", 1)[1]
+    assert [t for t in tight_body.split("、") if t] == ["李艮"]
 
 
 def test_prompt_terms_cap_combined_at_40(tmp_path):
@@ -375,14 +400,29 @@ def test_prompt_terms_cap_combined_at_40(tmp_path):
             wrong="", right=name, count=1, confirmed=True, prompt_only=True, theme="fengshen"
         )
     _save_db(db, store)
-    prompt = get_prompt_terms(path=store, theme="fengshen")
+    # 预算放宽到 400 字符: 合并上限 40 仍生效
+    # 显式 400 字符预算被钳制到硬顶 100（术语段 ~100 token 上限）
+    prompt = get_prompt_terms(path=store, theme="fengshen", budget_chars=400)
     body = prompt.split("：", 1)[1]
     rights = [t for t in body.split("、") if t]
-    assert len(rights) == 40  # 合并上限不变
-    # 题材词全部在前 7 位(队首), 普通词按 recency 填满剩余
-    assert rights[:7] == ["文殊广法天尊", "李靖", "陈塘关", "九湾河", "敖丙", "李艮"][:7][
-        ::-1
-    ] or set(rights[:7]) == {"文殊广法天尊", "李靖", "陈塘关", "九湾河", "敖丙", "李艮", "太乙真人"}
+    assert len(rights) < 42  # 硬顶截断
+    # 低优先普通词在前, 高优先题材词在后（末尾 7 位）
+    assert set(rights[-7:]) == {
+        "文殊广法天尊",
+        "李靖",
+        "陈塘关",
+        "九湾河",
+        "敖丙",
+        "李艮",
+        "太乙真人",
+    }
+    # 默认预算(90 字符): 截断更多, 只保留高优先子集
+    tight = get_prompt_terms(path=store, theme="fengshen")
+    tight_body = tight.split("：", 1)[1]
+    tight_rights = [t for t in tight_body.split("、") if t]
+    assert len(tight_rights) < len(rights)
+    assert set(tight_rights) <= set(rights)
+    assert tight_rights[-1] in {"文殊广法天尊", "李艮", "太乙真人"}  # 最高优先在末尾
 
 
 # ---------------------------------------------------------------------------
@@ -555,9 +595,11 @@ def test_get_prompt_terms_multi_theme_queue(tmp_path):
     prompt = get_prompt_terms(path=store, themes=["shendiao", "shediao"])
     body = prompt.split("：", 1)[1]
     rights = [t for t in body.split("、") if t]
-    # 多词表按 themes 顺序队首联合注入, 普通词殿后
-    assert rights[:2] == ["郭芙", "郭靖"]
-    assert rights[2] == "旧词"
+    # 多词表按 themes 顺序为优先级（shendiao 最高）, 普通词最低; 输出反转
+    # ——最高优先排末尾（近音频, 抗 224-token 截断）
+    assert rights[-1] == "郭芙"
+    assert rights[-2] == "郭靖"
+    assert rights[0] == "旧词"
 
 
 def test_get_active_terms_multi_theme(tmp_path):
@@ -586,6 +628,7 @@ class TestVocabDetectStage:
         ctx.audio_path = tmp_path / "a.wav"
         ctx.raise_if_cancelled = lambda: None
         ctx.language = None
+        ctx.downloaded = None
         return ctx
 
     def test_should_run_only_when_l1_missed(self, tmp_path):
@@ -678,13 +721,14 @@ def test_match_vocab_ranks_and_caps(tmp_path):
     _save_db(db, store)
     # 内容证据: 郭芙(拼音误听郭福也命中)+芙妹+耶律齐; 风陵渡口/绝情谷无证据
     text = "郭福和福妹骂耶律齐 杨过来了"
-    themes, nouns = match_vocab(text, path=store)
-    assert themes == ["shendiao"]
+    result = match_vocab(text, path=store)
+    assert result.themes == ["shendiao"]
     # 排序: 精确命中(耶律齐)优先于拼音命中(郭芙/芙妹——"郭福/福妹"同拼音)
-    assert nouns[0] == "耶律齐"
-    assert set(nouns) == {"郭芙", "芙妹", "耶律齐"}
+    assert result.inject_nouns[0] == "耶律齐"
+    assert set(result.inject_nouns) == {"郭芙", "芙妹", "耶律齐"}
+    assert result.scores == {"shendiao": 3}
     # xiyou 词目零证据 → 不出现
-    assert all(n not in nouns for n in ("孙悟空", "唐僧", "金箍棒"))
+    assert all(n not in result.inject_nouns for n in ("孙悟空", "唐僧", "金箍棒"))
 
 
 def test_match_vocab_k_cap_and_min_hits(tmp_path):
@@ -696,12 +740,69 @@ def test_match_vocab_k_cap_and_min_hits(tmp_path):
             wrong="", right=n, count=1, confirmed=True, prompt_only=True, theme="t1"
         )
     _save_db(db, store)
-    # 仅 1 词命中 → 低于 min_hits=2 → 空表(宁空勿塞)
-    assert match_vocab("只有词一出现", path=store) == ([], [])
+    # 仅 1 词命中 → 低于 min_hits=2 → 空结果(宁空勿塞)
+    result = match_vocab("只有词一出现", path=store)
+    assert result.themes == [] and result.inject_nouns == []
     # 全命中 + k 上限
-    themes, nouns = match_vocab("词一 词二 词三都在", path=store, k=2)
-    assert themes == ["t1"]
-    assert len(nouns) == 2
+    result = match_vocab("词一 词二 词三都在", path=store, k=2)
+    assert result.themes == ["t1"]
+    assert len(result.inject_nouns) == 2
+
+
+def test_match_vocab_dual_threshold_zones(tmp_path):
+    """二轮评审: 高区(sim≥0.85)注入 / 中区(0.65~0.85 近音)只记录转纠错。"""
+    match_vocab = learn_module.match_vocab
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    # 高区: 精确命中 (风陵渡口); 中区: 近音编辑距离1 (风林渡口→风陵渡口 sim≈0.92?
+    # 林/陵前后鼻音 pinyin lin/ling edit=1 → sim=1-1/4=0.75 落中区)
+    for n in ("风陵渡口", "绝情谷", "襄儿"):
+        db.terms[db._key("", n)] = Correction(
+            wrong="", right=n, count=1, confirmed=True, prompt_only=True, theme="shendiao"
+        )
+    _save_db(db, store)
+    # 高区(精确)×2: 绝情谷/襄儿 → 注入；中区(edit1: 风林渡口→风陵渡口
+    # sim≈0.75) → 只记录转纠错
+    result = match_vocab("在风林渡口遇到绝情谷和襄儿", path=store)
+    assert result.themes == ["shendiao"]
+    assert set(result.inject_nouns) == {"绝情谷", "襄儿"}
+    assert "风陵渡口" in result.record_nouns
+    assert "风陵渡口" not in result.inject_nouns
+
+
+def test_match_vocab_close_score_single_theme(tmp_path):
+    """二轮评审: 分数接近(top2≥0.8×top1)只注入最高分单词表, 其余降级
+    record 转纠错——不在 prompt 里赌同音消歧。"""
+    match_vocab = learn_module.match_vocab
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    # 两个词表各 2 个精确命中 → 分数接近 → 只注入 shendiao
+    for theme, nouns in {
+        "shendiao": ("郭芙", "芙妹"),
+        "xiyou": ("孙悟空", "唐僧"),
+    }.items():
+        for n in nouns:
+            db.terms[db._key("", n)] = Correction(
+                wrong="", right=n, count=1, confirmed=True, prompt_only=True, theme=theme
+            )
+    _save_db(db, store)
+    # 路径三: match_vocab 只收窄候选（两词表都保留）, 不做注入决策
+    result = match_vocab("郭芙和芙妹骂孙悟空和唐僧", path=store)
+    assert set(result.themes) == {"shendiao", "xiyou"}
+
+    # 裁决层: 证据平票(2:2 无标题) → 默认不注入, 全部降 record（宁空勿塞）
+    adjudicated = learn_module.adjudicate_vocab(result, text="郭芙和芙妹骂孙悟空和唐僧")
+    assert adjudicated.themes == []
+    assert adjudicated.inject_nouns == []
+    assert set(adjudicated.record_nouns) == {"郭芙", "芙妹", "孙悟空", "唐僧"}
+
+    # 标题关键字破平票: 标题含"神雕" → shendiao 证据 +1 → 严格领先
+    adjudicated = learn_module.adjudicate_vocab(
+        result, text="郭芙和芙妹骂孙悟空和唐僧", title="神雕侠侣解读"
+    )
+    assert adjudicated.themes == ["shendiao"]
+    assert set(adjudicated.inject_nouns) <= {"郭芙", "芙妹"}
+    assert set(adjudicated.record_nouns) == {"孙悟空", "唐僧"}
 
 
 def test_get_prompt_terms_vocab_nouns_override(tmp_path):
@@ -718,11 +819,11 @@ def test_get_prompt_terms_vocab_nouns_override(tmp_path):
     )
     _save_db(db, store)
     # vocab_nouns 给定时: 只注入有内容证据的词目(绝情谷无证据不进 prompt),
-    # 普通词 recency 填满剩余预算
+    # 普通词 recency 填满剩余预算; 郭芙为最高优先 → 排末尾
     prompt = get_prompt_terms(path=store, themes=["shendiao"], vocab_nouns=["郭芙"])
     body = prompt.split("：", 1)[1]
     rights = [t for t in body.split("、") if t]
-    assert rights[0] == "郭芙"
+    assert rights[-1] == "郭芙"
     assert "绝情谷" not in rights
     assert "旧词" in rights
 
@@ -742,6 +843,7 @@ def test_vocab_stage_sets_vocab_nouns(tmp_path):
         audio_path=tmp_path / "a.wav",
         language=None,
         raise_if_cancelled=lambda: None,
+        downloaded=None,
     )
     ctx = stage.run(ctx)
     assert ctx.prompt_themes == ["shendiao"]

@@ -45,6 +45,38 @@ precedence:
 
 ### Added
 
+- Two-level vocabulary selection with gated retrieval (2026-12-07): L1 title
+  keyword matching (existing) narrows work-level catalogs; when L1 misses,
+  a lightweight small-model first pass scores every catalog by fuzzy noun
+  hits (exact + tone-less pinyin substring, tolerant to first-pass
+  mishearing like 郭福→郭芙); catalogs with ≥2 high-confidence nouns inject.
+- Gating/adjudication split (path 3): the gate only narrows candidate
+  catalogs; `adjudicate_vocab` performs an independent decision using
+  first-pass evidence + title-keyword bonus. Evidence ties default to NO
+  injection — all candidates move to the phonetic-corrector safety net
+  (宁空勿塞 / U-WER red line).
+- Dual-threshold soft gating + noun-level top-k retrieval: exact/pinyin
+  substring hits (sim 1.0) inject; near-miss windows (edit ≤1, e.g.
+  风林→风陵) are recorded only (0.65–0.85 zone) and routed to the
+  phonetic corrector; injection capped at k=20 with a hard term-section
+  budget (~90 chars ≈ 90 tokens, callers clamped to a 100-char ceiling),
+  highest-priority terms placed at the END of the prompt to survive the
+  silent ~223-token truncation in faster-whisper's get_prompt.
+- Phonetic-gated post-corrector (`mediascribe/phonetic_correct.py`): four
+  gates (pinyin key, ≥1 shared character vs the term, term length ≥2,
+  correct occurrences are fixed points) plus edit distance ≤1 for
+  nasal/retroflex near-misses; enabled by default only within matched
+  themes (field evaluation: precision proxy 1.00, 14/14 proposals matching
+  human adjudications across two episodes); proposals are recorded in
+  `metadata.phonetic_fixes` for audit.
+- Listen-back clip tool (2026-12-07 W3 tooling):
+  `python -m mediascribe clip <audio> --at mm:ss --sec 10` cuts a wav for
+  human adjudication of third-sample-stable fragments before media cleanup.
+- Grouped intermediate-media cleanup (V2):
+  `cleanup_intermediate_media(group_by_source=True)` sweeps historical
+  per-run artifacts of the same source URL via metadata-dir records.
+- Review doc correction applied: 刀毙刀刀毙刀 → 叨逼叨叨逼叨 (user
+  listen-back verdict; SAFE_TERMS pair added).
 - Shendiao (神雕侠侣/金庸) themed catalog (2026-12-06 郭芙场): 9 title
   keywords + 20 prompt-only nouns, plus theme-scoped contextual replacements
   (郭福→郭芙 / 福妹→芙妹 / 枫林渡口→风陵渡口) whose wrong forms are plausible

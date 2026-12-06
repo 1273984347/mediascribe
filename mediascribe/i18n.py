@@ -1856,6 +1856,30 @@ Environment variables:
         "en": " ({major_count} major-priority — multi-char/missing-word, review first)",
         "zh": "（高优先 {major_count} 处 — 多字/漏字, 优先复核）",
     }
+    TS_INVALID = {
+        "en": "invalid timestamp: {value} (use seconds / mm:ss / hh:mm:ss)",
+        "zh": "非法时间戳: {value}（支持 秒 / mm:ss / hh:mm:ss）",
+    }
+    FF_CLIP_FAILED = {
+        "en": "clip extraction failed: {reason}",
+        "zh": "片段裁剪失败: {reason}",
+    }
+    FF_CLIP_NO_OUTPUT = {
+        "en": "clip extraction produced no file: {path}",
+        "zh": "片段裁剪未产出文件: {path}",
+    }
+    CLIP_AUDIO_MISSING = {
+        "en": "audio file not found: {path}",
+        "zh": "音频不存在: {path}",
+    }
+    CLIP_CUT_FAILED = {
+        "en": "clip cut failed: {reason}",
+        "zh": "裁剪失败: {reason}",
+    }
+    CLIP_DONE = {
+        "en": "listen-back clip written: {path} ({sec}s at {at})",
+        "zh": "回听片段已生成: {path}（{sec}s @ {at}）",
+    }
     STAGE_STARTUP_RAM_LOW = {
         "en": (
             "not enough system RAM to start ASR: {available} MiB available < "

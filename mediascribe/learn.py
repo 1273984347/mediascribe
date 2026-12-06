@@ -65,6 +65,7 @@ __all__ = [
     "detect_themes",
     "match_themes_by_content",
     "match_vocab",
+    "theme_vocab_nouns",
     "confirm_term",
     "remove_term",
     "export_terms",
@@ -112,6 +113,15 @@ THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
     "luding": ("鹿鼎记", "韦小宝", "鳌拜", "陈近南", "建宁公主", "神龙教", "天地会", "四十二章经"),
 }
+
+
+#: ② L2 预算管理 (2026-12-07 二轮评审): prompt 术语段硬预算（字符≈token，
+#: CJK 场景 1 字 1 token）。faster-whisper get_prompt 只保留**最后**~223
+#: token 且切割静默——术语按优先级贪心填充、超预算整词放弃，且**最高
+#: 优先词目排在术语串末尾**（近音频、抗截断）。
+PROMPT_TERM_BUDGET_CHARS = 90
+#: 硬顶——调用方传更大 budget 也被钳到该值（术语段 ~100 token 上限）
+PROMPT_TERM_BUDGET_MAX_CHARS = 100
 
 
 def detect_themes(*texts: Optional[str]) -> list[str]:
@@ -190,75 +200,228 @@ def match_themes_by_content(
     return [theme for _, theme in scored]
 
 
+def theme_vocab_nouns(themes: Sequence[str], path: Optional[Path] = None) -> list[str]:
+    """收集题材的 prompt_only 词目（按 themes 序去重）——语音纠错词表来源。"""
+    db = _load_db(path)
+    out: list[str] = []
+    seen: set[str] = set()
+    by_theme: dict[str, list[str]] = {}
+    for c in db.terms.values():
+        if c.prompt_only and c.theme and c.right:
+            by_theme.setdefault(c.theme, []).append(c.right)
+    for t in themes:
+        for n in by_theme.get(t, []):
+            if n not in seen:
+                seen.add(n)
+                out.append(n)
+    return out
+
+
+@dataclass
+class MatchVocabResult:
+    """L2 双阈值软门控结果（2026-12-07 二轮评审改造）。
+
+    - ``themes`` / ``inject_nouns``: **注入候选**——高区（相似度 ≥high，
+      命中 ≥min_hits 个不同词目）的词表及其词目（分数降序、精确优先），
+      上限 ``k``；
+    - ``record_nouns``: **只记录不注入**——中区（mid ≤ 相似度 < high，
+      如前后鼻音/平翘舌近音）与"分数接近被单表规则降级"的词表词目，
+      转交语音纠错兜底；
+    - ``scores``: 各题材命中数（审计）。
+    """
+
+    themes: list[str]
+    inject_nouns: list[str]
+    record_nouns: list[str]
+    scores: dict[str, int]
+    # ② L2 裁决/降级需要按词目回溯题材
+    noun_themes: dict[str, str] = field(default_factory=dict)
+
+
 def match_vocab(
     text: str,
     *,
     min_hits: int = 2,
     k: int = 20,
     path: Optional[Path] = None,
-) -> tuple[list[str], list[str]]:
-    """路径一（2026-12-07, 外部研究输入）: 门控 + 词目级 top-k 检索。
+    high: float = 0.85,
+    mid: float = 0.65,
+) -> MatchVocabResult:
+    """② L2 内容匹配 — 双阈值软门控（2026-12-07 二轮评审改造）。
 
-    与 :func:`match_themes_by_content` 的差异：题材命中后**不再全量注入
-    该词表**，只返回**有内容证据的词目**（精确或拼音命中，题材命中数
-    降序、词表序次之），上限 ``k``（prompt 预算不随词表大小摊薄）。
-    未命中词目不注入——「宁空勿塞」。题材级门控仍要求命中数 ≥
-    ``min_hits``。未命中返回 (空, 空)。
+    门禁只负责收窄候选词表，注入决策由双阈值承担：
+
+    - 词目相似度：字符精确子串或拼音无调子串 → ``1.0``；近音窗口
+      （首音节锚定 + 编辑距离 ≤1）→ ``0.8``（落中区，只记录）；更低不记。
+    - 词表高区命中（不同词目）≥ ``min_hits`` 才进入注入候选；
+    - **单表优先**：第二词表命中数 ≥ ``close_margin`` × 第一词表时视为
+      分数接近，无法消歧 → 只注入最高分词表，其余词表的高区词目**降级
+      进 record**（转语音纠错兜底，不在 prompt 里赌同音消歧）；
+    - ``inject_nouns`` 上限 ``k``。
+
+    未命中返回空结果（宁空勿塞——U-WER 红线）。
     """
     text = str(text or "").strip()
     if not text:
-        return [], []
+        return MatchVocabResult([], [], [], {})
     db = _load_db(path)
     nouns_by_theme: dict[str, list[str]] = {}
     for c in db.terms.values():
         if c.prompt_only and c.theme:
             nouns_by_theme.setdefault(c.theme, []).append(c.right)
     if not nouns_by_theme:
-        return [], []
+        return MatchVocabResult([], [], [], {})
     py_text = _pinyin_lower(text)
-    scored: list[tuple[int, str]] = []
-    evidenced: list[tuple[int, str, str, int]] = []  # (词表序, 词目, 题材, 命中类型)
-    theme_score: dict[str, int] = {}
-    theme_order: dict[str, int] = {}
-    for order, (theme, nouns) in enumerate(nouns_by_theme.items()):
-        hits = 0
+    if not py_text:
+        return MatchVocabResult([], [], [], {})
+
+    high_nouns: dict[str, list[tuple[str, float, int]]] = {}
+    mid_nouns: dict[str, list[str]] = {}
+    for theme, nouns in nouns_by_theme.items():
         for noun in nouns:
             if not noun:
                 continue
-            kind = 0
             if noun in text:
-                kind = 2  # 精确命中优先
-            else:
-                py_noun = _pinyin_lower(noun)
-                if py_noun and py_text and py_noun in py_text:
-                    kind = 1  # 拼音命中（容错首转误听）
-            if kind:
-                hits += 1
-                evidenced.append((order, noun, theme, kind))
-        if hits >= min_hits:
-            scored.append((hits, theme))
-            theme_score[theme] = hits
-            theme_order[theme] = order
-    scored.sort(key=lambda pair: (-pair[0], pair[1]))
-    themes = [theme for _, theme in scored]
-    if not themes:
-        return [], []
-    # 词目排序: 题材命中数降序 → 精确命中优先 → 词表序
-    evidenced.sort(key=lambda e: (-theme_score.get(e[2], 0), -e[3], theme_order.get(e[2], 0)))
-    nouns_out: list[str] = []
+                high_nouns.setdefault(theme, []).append((noun, 1.0, 2))
+                continue
+            py_noun = _pinyin_lower(noun)
+            if not py_noun:
+                continue
+            if py_noun in py_text:
+                high_nouns.setdefault(theme, []).append((noun, 1.0, 1))
+                continue
+            # 近音窗口: 首音节锚定 + 编辑距离 ≤1 → 中区 0.8（只记录）
+            anchor = py_noun[:2]
+            pos = py_text.find(anchor)
+            best_sim = 0.0
+            while pos >= 0:
+                for wlen in (len(py_noun), len(py_noun) + 1, max(1, len(py_noun) - 1)):
+                    window = py_text[pos : pos + wlen]
+                    if not window:
+                        continue
+                    sim = 1.0 - _edit_distance(window, py_noun) / max(len(py_noun), len(window), 1)
+                    best_sim = max(best_sim, sim)
+                pos = py_text.find(anchor, pos + 1)
+            if best_sim >= mid:
+                mid_nouns.setdefault(theme, []).append(noun)
+
+    # 词表高区命中数
+    high_counts = {t: len(v) for t, v in high_nouns.items()}
+    # 门禁只收窄候选词表（≥min_hits 高区命中全部保留为候选, 按命中数排序）；
+    # 多候选的**消歧决策**交给 :func:`adjudicate_vocab`（路径三门禁/裁决分离）
+    inject_themes = sorted(
+        (t for t, c in high_counts.items() if c >= min_hits),
+        key=lambda t: (-high_counts[t], t),
+    )
+
+    inject_nouns: list[str] = []
     seen: set[str] = set()
-    for _, noun, theme, _kind in evidenced:
-        if theme in theme_score and noun not in seen:
-            seen.add(noun)
-            nouns_out.append(noun)
-        if len(nouns_out) >= k:
+    record: list[str] = []
+    record_seen: set[str] = set()
+    for t in inject_themes:
+        # 精确命中(kind=2)优先于拼音命中(kind=1), 组内按词表序
+        for noun, _sim, _kind in sorted(
+            high_nouns.get(t, []), key=lambda pair: (-pair[2], pair[0])
+        ):
+            if noun not in seen:
+                seen.add(noun)
+                inject_nouns.append(noun)
+            if len(inject_nouns) >= k:
+                break
+        if len(inject_nouns) >= k:
             break
-    return themes, nouns_out[:k]
+    for _t, nouns in mid_nouns.items():
+        # 中区词目一律记录转纠错（含注入题材——高区代表不覆盖中区近音变体）
+        for noun in nouns:
+            if noun not in record_seen and noun not in seen:
+                record_seen.add(noun)
+                record.append(noun)
+    noun_themes: dict[str, str] = {}
+    for theme, pairs in high_nouns.items():
+        if theme in inject_themes:
+            for noun, _sim, _k in pairs:
+                noun_themes.setdefault(noun, theme)
+    return MatchVocabResult(
+        themes=inject_themes,
+        inject_nouns=inject_nouns[:k],
+        record_nouns=record,
+        scores=high_counts,
+        noun_themes=noun_themes,
+    )
 
 
-# ---------------------------------------------------------------------------
-# 数据模型
-# ---------------------------------------------------------------------------
+def adjudicate_vocab(
+    result: "MatchVocabResult",
+    *,
+    text: str,
+    title: Optional[str] = None,
+    min_gap: int = 1,
+) -> "MatchVocabResult":
+    """路径三裁决层 (2026-12-07, 用户第三轮评审): 门禁/裁决分离。
+
+    门禁（:func:`match_vocab`）只收窄候选词表；当候选词表 ≥2 或需要决定
+    "注入谁"时，本函数做一次**独立裁决**：
+
+    - 证据分 = 高区词目命中数（首转文本证据）+ 标题关键字加分
+      （该题材关键字出现在视频标题 → +1，音频之外的消歧条件）；
+    - 证据分严格领先（top1 − top2 ≥ ``min_gap``）→ 只注入最高分词表，
+      落选词表词目**降级进 record**（转语音纠错兜底）；
+    - 平票/证据不足 → **默认不注入**：全部候选词目降 record（宁空勿塞，
+      U-WER 红线），由纠错层按证据词目兜底。
+
+    ``title``: 视频标题/web_title（音频之外的消歧证据来源）。
+    """
+    if len(result.themes) <= 1:
+        return result  # 单候选/空候选无需裁决
+
+    evidence: dict[str, int] = {}
+    for theme in result.themes:
+        score = result.scores.get(theme, 0)
+        keywords = THEME_KEYWORDS.get(theme, ())
+        if title and any(kw in title for kw in keywords):
+            score += 1  # 标题加分: 音频之外的消歧条件
+        evidence[theme] = score
+
+    ranked = sorted(result.themes, key=lambda t: (-evidence[t], t))
+    top1, rest = ranked[0], ranked[1:]
+    if evidence[top1] - max((evidence[t] for t in rest), default=0) < min_gap:
+        # 平票/证据不足 → 默认不注入, 全部降 record（纠错兜底）
+        record = list(result.record_nouns)
+        record_seen = set(record)
+        for noun in result.inject_nouns:
+            if noun not in record_seen:
+                record_seen.add(noun)
+                record.append(noun)
+        return MatchVocabResult(
+            themes=[],
+            inject_nouns=[],
+            record_nouns=record,
+            scores=dict(result.scores),
+            noun_themes=dict(result.noun_themes),
+        )
+
+    # 严格领先 → 只注入 top1 词表的词目, 其余词表词目降 record
+    inject_nouns: list[str] = []
+    seen: set[str] = set()
+    loser_record: list[str] = list(result.record_nouns)
+    loser_seen: set[str] = set(loser_record)
+    for noun in result.inject_nouns:
+        if result.noun_themes.get(noun) == top1:
+            if noun not in seen:
+                seen.add(noun)
+                inject_nouns.append(noun)
+        elif noun not in loser_seen:
+            loser_seen.add(noun)
+            loser_record.append(noun)
+    return MatchVocabResult(
+        themes=[top1],
+        inject_nouns=inject_nouns,
+        record_nouns=loser_record,
+        scores=dict(result.scores),
+        noun_themes=dict(result.noun_themes),
+    )
+
+
 @dataclass
 class Correction:
     """单条校正记录。"""
@@ -732,6 +895,7 @@ def get_prompt_terms(
     theme: Optional[str] = None,
     themes: Optional[Sequence[str]] = None,
     vocab_nouns: Optional[Sequence[str]] = None,
+    budget_chars: int = PROMPT_TERM_BUDGET_CHARS,
 ) -> str:
     """获取用于 Whisper prompt 的自然语言术语字符串。
 
@@ -772,39 +936,46 @@ def get_prompt_terms(
     ]
     if not entries:
         return ""
-    themed: list[str] = []
-    regular: list[str] = []
+    # 优先级序列（高→低）: vocab_nouns（L2 内容证据）> 题材组（L1 标题,
+    # 组内 recency）> 普通词（recency）
+    priority: list[str] = []
     seen: set[str] = set()
-    # 路径一 (2026-12-07): vocab_nouns（内容证据词目）显式队首——题材命中
-    # 后只注入有证据的词目, 未命中词目不进 prompt（宁空勿塞）
+
+    def _push(term: str) -> None:
+        if term and term not in seen:
+            seen.add(term)
+            priority.append(term)
+
     for v in vocab_list:
-        if v not in seen:
-            seen.add(v)
-            themed.append(v)
-    # U4/② L2: 无 vocab_nouns 时退回题材分组队首（L1 纯标题路径）
+        _push(v)  # 路径一: 内容证据词目
     if not vocab_list:
         for t in theme_list:
             for c in reversed(entries):
-                if c.prompt_only and c.theme == t and c.right and c.right not in seen:
-                    seen.add(c.right)
-                    themed.append(c.right)
+                if c.prompt_only and c.theme == t:
+                    _push(c.right)  # U4: 题材组队首（组内 recency）
     for c in reversed(entries):
-        if c.right in seen:
-            continue
         if c.prompt_only and bool(c.theme):
             if vocab_list:
-                # 路径一: vocab_nouns 给定时, 无内容证据的题材词目不注入
-                # （宁空勿塞——题材词表不随命中摊薄 prompt 预算）
-                continue
+                continue  # 路径一: 无证据题材词目不注入（宁空勿塞）
             if c.theme in theme_list:
-                continue  # L1 路径: 已按题材组入队首
-        right = c.right
-        if right and right not in seen:
-            seen.add(right)
-            regular.append(right)
-    rights = (themed + regular)[:40]
-    if not rights:
+                continue  # L1: 已按题材组入列
+        _push(c.right)  # 普通词 recency
+
+    # 预算贪心: 按优先级整词填充, 超预算即止（高优先大词占满, 后序让位——
+    # 严格优先级, 不做凑数游戏）
+    budget = min(budget_chars, PROMPT_TERM_BUDGET_MAX_CHARS)
+    picked: list[str] = []
+    used = 0
+    for term in priority:
+        cost = len(term) + (1 if picked else 0)
+        if used + cost > budget:
+            break
+        used += cost
+        picked.append(term)
+    if not picked:
         return ""
+    # 输出反转: 最高优先词目排术语串**末尾**（近音频, 抗 224-token 截断）
+    rights = list(reversed(picked))
     return "视频中可能涉及以下专有名词：" + "、".join(rights)
 
 

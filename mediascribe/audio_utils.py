@@ -340,10 +340,10 @@ def parse_timestamp_arg(value: str) -> float:
     """解析时间戳参数: ``"155"`` 秒 / ``"mm:ss"`` / ``"hh:mm:ss"`` → 秒。"""
     text = str(value or "").strip()
     if not text:
-        raise ValueError("空时间戳")
+        raise ValueError(t("TS_INVALID", value="''"))
     parts = text.split(":")
     if len(parts) > 3 or any(not p.isdigit() for p in parts):
-        raise ValueError(f"非法时间戳: {value!r} (支持 秒 / mm:ss / hh:mm:ss)")
+        raise ValueError(t("TS_INVALID", value=repr(value)))
     seconds = 0.0
     for part in parts:
         seconds = seconds * 60 + float(part)
@@ -390,7 +390,7 @@ def extract_clip(
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:
-        raise RuntimeError(f"片段裁剪失败: {result.stderr[:300]}")
+        raise RuntimeError(t("FF_CLIP_FAILED", reason=result.stderr[:300]))
     if not out_path.exists():
-        raise RuntimeError(f"片段裁剪未产出文件: {out_path}")
+        raise RuntimeError(t("FF_CLIP_NO_OUTPUT", path=str(out_path)))
     return out_path
