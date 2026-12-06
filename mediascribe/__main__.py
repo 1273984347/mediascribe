@@ -880,6 +880,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _run_archive(argv[1:])
     if argv and argv[0] == "verify":
         return _run_verify(argv[1:])
+    if argv and argv[0] == "clip":
+        return _run_clip(argv[1:])
     if argv and argv[0] == "events":
         return _run_events(argv[1:])
     if argv and argv[0] == "cache":
@@ -898,6 +900,52 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(t("CLI_AVAILABLE_CMDS"), file=sys.stderr)
         return 1
     return _run_legacy(argv)
+
+
+def _run_clip(argv: List[str]) -> int:
+    """``python -m mediascribe clip`` — 从音频切回听片段 (V1, 2026-12-07)。
+
+    W3 回听窗口纪律的工具化: verify 报告时间戳的存疑点一键切 10 秒
+    wav 供人工回听（媒体清理前裁决三采样一致碎片）。
+    """
+    parser = argparse.ArgumentParser(
+        prog="python -m mediascribe clip",
+        description="从音频切出回听片段 — 审校存疑点裁决工具",
+    )
+    parser.add_argument("audio", type=Path, help="音频/视频文件路径")
+    parser.add_argument(
+        "--at",
+        dest="at",
+        required=True,
+        help="起始时间戳（秒 / mm:ss / hh:mm:ss，如 02:35）",
+    )
+    parser.add_argument("--sec", type=float, default=10.0, help="片段时长秒数（默认 10）")
+    parser.add_argument(
+        "--out", type=Path, default=None, help="输出 wav 路径（默认 <音频名>_clip_<at>.wav 同目录）"
+    )
+    args = parser.parse_args(argv)
+
+    audio = Path(args.audio)
+    if not audio.is_file():
+        print(f"音频不存在: {audio}", file=sys.stderr)
+        return 1
+
+    from .audio_utils import extract_clip, parse_timestamp_arg
+
+    try:
+        start = parse_timestamp_arg(args.at)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    out = args.out or audio.parent / f"{audio.stem}_clip_{args.at.replace(':', '')}.wav"
+
+    try:
+        result = extract_clip(audio, start, float(args.sec), out)
+    except Exception as exc:  # noqa: BLE001 — ffmpeg 失败给友好提示
+        print(f"裁剪失败: {exc}", file=sys.stderr)
+        return 1
+    print(f"回听片段已生成: {result}（{args.sec}s @ {args.at}）")
+    return 0
 
 
 def _run_verify(argv: List[str]) -> int:

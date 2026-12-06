@@ -241,11 +241,17 @@ def divergences_to_payload(
     }
 
 
-def _build_prompt(source_kind: Optional[str], *, theme: Optional[str] = None) -> Optional[str]:
+def _build_prompt(
+    source_kind: Optional[str],
+    *,
+    theme: Optional[str] = None,
+    themes: Optional[list[str]] = None,
+    vocab_nouns: Optional[list[str]] = None,
+) -> Optional[str]:
     """复用 TranscribeStage 的领域模板 + 学习术语拼 prompt(与主稿一致)。
 
-    ``theme`` (O7, 2026-12-06): 必须与主稿传同一题材
-    (settings.prompt_theme), 否则主稿/对照稿 prompt 不一致会制造伪分歧。
+    ``theme`` (O7) / ``themes`` (② L2): 必须与主稿传同一题材列表,
+    否则主稿/对照稿 prompt 不一致会制造伪分歧。
     """
     from types import SimpleNamespace
 
@@ -259,7 +265,9 @@ def _build_prompt(source_kind: Optional[str], *, theme: Optional[str] = None) ->
         stub = SimpleNamespace(
             source=None if source_kind is None else SimpleNamespace(kind=source_kind)
         )
-        return TranscribeStage.auto_prompt_for_source(stub.source, theme=theme)
+        return TranscribeStage.auto_prompt_for_source(
+            stub.source, theme=theme, themes=themes, vocab_nouns=vocab_nouns
+        )
     except Exception:
         return None
 
@@ -288,17 +296,23 @@ def run_cross_check(pipeline: Any, result: Any, model: str) -> Optional[Path]:
     settings.model = model
     transcriber = pipeline._create_transcriber(settings, model=model)
     print(t("XC_RUNNING", engine=transcriber.name))
-    # U1 (2026-12-06): 主稿 metadata 落盘了解析后的题材, 对照稿优先复用
-    # 同一值(同源); metadata 缺失(旧稿件)时回退 settings 手动值。
+    # U1 (2026-12-06)/② L2 (2026-12-07): 主稿 metadata 落盘了解析后的题材
+    # (列表), 对照稿优先复用同一列表(同源); metadata 缺失(旧稿件)时回退
+    # settings 手动值。
     result_metadata = getattr(result, "metadata", None) or {}
-    cross_theme = result_metadata.get("prompt_theme") or getattr(
-        getattr(pipeline, "settings", None), "prompt_theme", None
-    )
+    cross_themes: list[str] = list(result_metadata.get("prompt_themes") or [])
+    if not cross_themes:
+        single = result_metadata.get("prompt_theme") or getattr(
+            getattr(pipeline, "settings", None), "prompt_theme", None
+        )
+        cross_themes = [single] if single else []
+    cross_vocab: list[str] = list(result_metadata.get("vocab_nouns") or [])
     transcription = transcriber.transcribe(
         Path(audio_path),
         prompt=_build_prompt(
             getattr(result.source, "kind", None),
-            theme=cross_theme,
+            themes=cross_themes,
+            vocab_nouns=cross_vocab,
         ),
         progress=True,
         language=getattr(result, "language", None),

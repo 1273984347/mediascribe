@@ -238,6 +238,14 @@ class PipelineContext:
     # 的题材; TranscribeStage 据此注入题材专名, metadata 落盘供
     # cross_check 同源复用。None = 无题材。
     prompt_theme: Optional[str] = None
+    # ② L2 (2026-12-07): 解析后的**多题材**列表（L1 标题全部命中 / L2 内容
+    # 匹配得分序 / 手动单题材列表）——注入与 metadata 均以此为准,
+    # prompt_theme 为首题材的兼容别名。
+    prompt_themes: List[str] = field(default_factory=list)
+    # 路径一 (2026-12-07): L2 内容匹配出的**有内容证据词目**（top-k, 宁空勿塞）
+    # ——注入以此为队首, 未命中词目不进 prompt。空表 = L1 纯标题路径（题材
+    # 全表注入, 旧行为）。
+    vocab_nouns: List[str] = field(default_factory=list)
 
     # 控制
     cancel_event: Optional[threading.Event] = field(default=None)
@@ -468,20 +476,20 @@ class DownloadStage(Stage):
         可命中题材; web_title 由 douyin Playwright 解析时抓取。
         """
         try:
-            from .learn import detect_theme
+            from .learn import detect_themes
 
             web_title = ""
             if ctx.downloaded is not None:
                 web_title = str((ctx.downloaded.metadata or {}).get("web_title") or "")
-            theme = getattr(ctx.settings, "prompt_theme", None) or detect_theme(
-                title, web_title, ctx.source_input
-            )
-            if theme:
-                ctx.prompt_theme = theme
+            manual = getattr(ctx.settings, "prompt_theme", None)
+            themes = [manual] if manual else detect_themes(title, web_title, ctx.source_input)
+            if themes:
+                ctx.prompt_themes = themes
+                ctx.prompt_theme = themes[0]
                 logger.info(
                     "术语 prompt 题材: %s(%s)",
-                    theme,
-                    "手动" if getattr(ctx.settings, "prompt_theme", None) else "按标题自动命中",
+                    ",".join(themes),
+                    "手动" if manual else "按标题自动命中",
                 )
         except Exception:  # noqa: BLE001 — 题材解析绝不阻塞下载
             logger.debug("prompt theme detection failed", exc_info=True)
@@ -572,6 +580,73 @@ class ExtractAudioStage(Stage):
         if ctx.audio_path_cb is not None:
             ctx.audio_path_cb(ctx.audio_path)
         return ctx
+
+
+class VocabDetectStage(Stage):
+    """② L2 (2026-12-07, 用户拍板): 内容匹配题材探测。
+
+    L1 标题匹配（DownloadStage）未命中任何题材时，用 small 模型对音频
+    做一次**便宜首转**，对全库 prompt_only 词表模糊打分（完全匹配 +
+    拼音无调子串，容错首转误听如「郭福→郭芙」）；命中 ≥2 词的题材
+    写入 ``ctx.prompt_themes``，正式转录即按命中词表联合注入专名。
+
+    成本与触发：仅在 L1 未命中时多一轮 small 转录（GPU 约 30-60s /
+    8min 音频）；任何失败 fail-open（无题材注入，等同旧行为），绝不
+    阻塞主转录。prompt 构建、metadata 落盘、--cross-check 同源复用
+    与 L1 完全同一条链路。
+    """
+
+    name = "vocab_detect"
+
+    def __init__(self, transcriber_factory: Optional[Callable[[], Any]] = None):
+        # 测试注入 fake 首转器；生产默认按 settings 设备解析 small 模型
+        self._factory = transcriber_factory
+
+    def should_run(self, ctx: PipelineContext) -> bool:
+        # L1 已命中（手动或标题）→ 不需要内容匹配
+        return ctx.audio_path is not None and not ctx.prompt_themes
+
+    def run(self, ctx: PipelineContext) -> PipelineContext:
+        try:
+            self._detect(ctx)
+        except Exception as exc:  # noqa: BLE001 — 内容匹配绝不阻塞主转录
+            logger.warning("题材内容匹配失败(忽略, 按无题材注入): %r", exc)
+        return ctx
+
+    def _detect(self, ctx: PipelineContext) -> None:
+        ctx.raise_if_cancelled()  # 首转前(延长总时长, 允许取消)
+        transcriber = self._factory() if self._factory else self._build_transcriber(ctx)
+        language = ctx.language or ctx.settings.language
+        transcription = transcriber.transcribe(
+            ctx.audio_path,
+            prompt=None,  # 无注入, 保持对正式转录的独立性
+            progress=True,
+            language=language,
+        )
+        text = str((transcription or {}).get("text") or "").strip()
+        if not text:
+            return
+        from .learn import match_vocab
+
+        matched, vocab_nouns = match_vocab(text)
+        if matched:
+            ctx.prompt_themes = matched
+            ctx.prompt_theme = matched[0]
+            ctx.vocab_nouns = vocab_nouns
+            logger.info(
+                "题材内容匹配(L2): %s（注入 %d 词目 / small 首转 %d 字）",
+                ",".join(matched),
+                len(vocab_nouns),
+                len(text),
+            )
+
+    @staticmethod
+    def _build_transcriber(ctx: PipelineContext) -> Any:
+        from .pipeline import resolve_device
+        from .transcribers.faster_whisper import FasterWhisperTranscriber
+
+        device = resolve_device(ctx.settings.device or "auto")
+        return FasterWhisperTranscriber("small", device=device)
 
 
 class TranscribeStage(Stage):
@@ -733,18 +808,28 @@ class TranscribeStage(Stage):
     @staticmethod
     def _auto_prompt(ctx: PipelineContext) -> str | None:
         """Context-aware automatic prompt: resolves the term-injection
-        theme (U1) — DownloadStage 已解析的 ctx.prompt_theme 优先
-        (含标题自动命中), settings.prompt_theme 手动值为兜底."""
-        theme = getattr(ctx, "prompt_theme", None) or getattr(ctx.settings, "prompt_theme", None)
-        return TranscribeStage.auto_prompt_for_source(ctx.source, theme=theme)
+        themes (U1/② L2) — DownloadStage/VocabDetectStage 已解析的
+        ctx.prompt_themes 优先, settings.prompt_theme 手动值为兜底."""
+        themes = list(getattr(ctx, "prompt_themes", None) or [])
+        if not themes:
+            manual = getattr(ctx.settings, "prompt_theme", None)
+            themes = [manual] if manual else []
+        vocab = list(getattr(ctx, "vocab_nouns", None) or [])
+        return TranscribeStage.auto_prompt_for_source(ctx.source, themes=themes, vocab_nouns=vocab)
 
     @staticmethod
-    def auto_prompt_for_source(source: SourceRef | None, *, theme: str | None = None) -> str | None:
+    def auto_prompt_for_source(
+        source: SourceRef | None,
+        *,
+        theme: str | None = None,
+        themes: Optional[List[str]] = None,
+        vocab_nouns: Optional[List[str]] = None,
+    ) -> str | None:
         """Build the same automatic domain prompt used by transcription and resume.
 
-        ``theme`` (O7, 2026-12-06): 选中的题材名 — 命中的 prompt_only
-        专名词条注入 prompt。主稿与 --cross-check 对照稿必须传同一
-        theme, 否则两稿 prompt 不一致会制造伪分歧。
+        ``theme`` (O7) / ``themes`` (② L2, 2026-12-07): 选中的题材——命中的
+        prompt_only 专名词条按题材序联合注入 prompt。主稿与 --cross-check
+        对照稿必须传同一题材列表, 否则两稿 prompt 不一致会制造伪分歧。
         """
         try:
             from .post_process import get_prompt_template
@@ -771,7 +856,7 @@ class TranscribeStage(Stage):
             if base:
                 parts.append(base)
         if get_prompt_terms is not None:
-            learned = get_prompt_terms(theme=theme)
+            learned = get_prompt_terms(theme=theme, themes=themes, vocab_nouns=vocab_nouns)
             if learned:
                 parts.append(learned)
 
@@ -972,6 +1057,10 @@ class AssembleStage(Stage):
             # U1 (2026-12-06): 解析后的题材落盘 — cross_check 读同一值
             # 拼对照稿 prompt, 保证主稿/对照稿题材同源(不产生伪分歧)
             "prompt_theme": ctx.prompt_theme,
+            # ② L2 (2026-12-07): 多题材列表落盘（内容匹配可命中多个词表）
+            "prompt_themes": list(ctx.prompt_themes),
+            # 路径一 (2026-12-07): 内容证据词目落盘 — cross_check 同源注入
+            "vocab_nouns": list(ctx.vocab_nouns),
             "llm_post_process": {
                 "status": llm_status,
                 "model": llm_model,
@@ -1004,12 +1093,15 @@ class AssembleStage(Stage):
 
     @staticmethod
     def _post_process(text: str, ctx: PipelineContext) -> str:
-        """自动术语校正 (含学习术语; U2: 题材内 contextual 条目按
-        DownloadStage 解析的题材生效)。"""
+        """自动术语校正 (含学习术语; U2/② L2: 题材内 contextual 条目按
+        解析题材列表生效)。"""
         try:
             from .post_process import post_process_transcript
 
-            return post_process_transcript(text, theme=ctx.prompt_theme)
+            themes = list(getattr(ctx, "prompt_themes", None) or [])
+            if not themes and ctx.prompt_theme:
+                themes = [ctx.prompt_theme]
+            return post_process_transcript(text, themes=themes)
         except Exception:
             return text
 
@@ -1160,10 +1252,47 @@ def _cleanup_force_enabled() -> bool:
     )
 
 
+def _history_media_for_source(
+    settings: Settings, source_url: str, managed: tuple[Path, Path]
+) -> List[Path]:
+    """V2 (2026-12-07): 扫 metadata 目录, 收集同一 source.url 历史运行
+    记录的中间媒体路径（仍限托管目录内、文件存在才收集）。
+
+    同一源视频多轮重跑会各留一份指纹不同的中间媒体；metadata JSON
+    是跨运行的产物→媒体路径权威映射。损坏条目跳过，绝不抛异常。
+    """
+    import json as _json
+
+    meta_dir = settings.workspace_root / "metadata"
+    if not meta_dir.is_dir():
+        return []
+    found: List[Path] = []
+    for meta_file in sorted(meta_dir.glob("*.json")):
+        try:
+            payload = _json.loads(meta_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        src = payload.get("source") or {}
+        if src.get("url") != source_url:
+            continue
+        for key in ("audio_path", "video_path"):
+            value = payload.get(key)
+            if not value:
+                continue
+            try:
+                path = Path(str(value))
+                if path.is_file() and any(path.resolve().is_relative_to(d) for d in managed):
+                    found.append(path)
+            except Exception:
+                continue
+    return found
+
+
 def cleanup_intermediate_media(
     settings: Settings,
     *paths: Optional[Path],
     source_url: Optional[str] = None,
+    group_by_source: bool = False,
 ) -> List[Path]:
     """删除托管目录内的中间媒体文件, 返回成功删除的路径列表。
 
@@ -1177,6 +1306,12 @@ def cleanup_intermediate_media(
     **永久消失**。探测结果为 "已失效" 或 "无法判定" 时拒绝删除并
     明示; 确需离线批量清理可设 ``MEDIASCRIBE_CLEANUP_FORCE=1`` 跳过
     探测。本地文件来源 (无 URL) 不受影响。
+
+    V2 (2026-12-07 郭芙场复盘): ``group_by_source=True`` 时按 metadata
+    目录的历史记录归组——同一 ``source.url`` 的多轮重跑各留一份指纹
+    不同的中间媒体（实测单集三轮留 2 wav + 3 m4a），清扫时按历史
+    metadata 记录的 audio_path/video_path 一并删除（仍受托管目录
+    白名单约束）。默认 False 保持旧行为。
     """
     managed = (settings.audio_dir.resolve(), settings.downloads_dir.resolve())
     deletable: List[Path] = []
@@ -1192,6 +1327,18 @@ def cleanup_intermediate_media(
             deletable.append(path)
         except Exception as exc:
             logger.warning("清理中间媒体失败(忽略): %s: %r", p, exc)
+
+    if group_by_source and source_url:
+        deletable.extend(_history_media_for_source(settings, source_url, managed))
+        # 去重保序
+        seen: set[str] = set()
+        deduped: List[Path] = []
+        for path in deletable:
+            key = str(path.resolve())
+            if key not in seen:
+                seen.add(key)
+                deduped.append(path)
+        deletable = deduped
 
     if not deletable:
         return []
@@ -1319,6 +1466,7 @@ def default_chain(
         ParseSourceStage(),
         DownloadStage(downloader, downloader_getter),
         ExtractAudioStage(),
+        VocabDetectStage(),
         TranscribeStage(transcriber),
         AssembleStage(
             resolve_output_path=resolve_output_path,

@@ -354,6 +354,7 @@ def post_process_transcript(
     merge_env: bool = True,
     merge_learned: bool = True,
     theme: Optional[str] = None,
+    themes: Optional[list[str]] = None,
 ) -> str:
     """转录后术语校正。
 
@@ -377,6 +378,9 @@ def post_process_transcript(
         U2 (2026-12-06): 当前转录题材(标题自动命中或 --prompt-theme)。
         带 theme 的 contextual 条目仅在题材命中时替换 — 错误写法是
         真实词的专名(李根→李艮)不再有全局误伤风险。
+    themes
+        ② L2 (2026-12-07): 多题材列表(内容匹配可命中多个词表), 给定时
+        覆盖单 theme。
 
     Returns
     -------
@@ -389,7 +393,7 @@ def post_process_transcript(
         try:
             from .learn import get_learned_terms
 
-            terms.update(get_learned_terms(theme=theme))
+            terms.update(get_learned_terms(theme=theme, themes=themes))
         except Exception:
             pass  # 学习模块不可用时不阻塞
 

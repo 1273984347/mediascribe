@@ -39,7 +39,9 @@ def test_terms_reach_written_markdown(tmp_path, monkeypatch):
     # TypeError 会被 except 静默吞掉, 术语替换整条链退出成稿(本测试
     # 恰好就是防"后处理没进交付物"的哨兵, 2026-12-06 实锤一次)。
     monkeypatch.setattr(
-        learn_mod, "get_learned_terms", lambda path=None, theme=None: {"矛盾而分": "矛盾二分"}
+        learn_mod,
+        "get_learned_terms",
+        lambda path=None, theme=None, themes=None: {"矛盾而分": "矛盾二分"},
     )
     settings = Settings(workspace_root=tmp_path / "ws")
     pipeline = Pipeline(settings, transcriber=_StubTranscriber())

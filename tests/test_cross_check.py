@@ -233,12 +233,12 @@ def test_json_report_untruncated_beyond_max_divergences():
 
 
 def test_run_cross_check_reuses_theme_from_result_metadata(monkeypatch):
-    """U1 (2026-12-06): 对照稿 prompt 题材优先取主稿 metadata 落盘值
-    (同源), metadata 缺失时回退 settings 手动值。"""
+    """U1 (2026-12-06)/② L2 (2026-12-07): 对照稿 prompt 题材优先取主稿
+    metadata 落盘的题材列表(同源), metadata 缺失时回退 settings 手动值。"""
     captured = {}
 
-    def fake_get_prompt_terms(path=None, theme=None):
-        captured["theme"] = theme
+    def fake_get_prompt_terms(path=None, theme=None, themes=None, vocab_nouns=None):
+        captured["themes"] = themes
         return ""
 
     monkeypatch.setattr(
@@ -246,13 +246,20 @@ def test_run_cross_check_reuses_theme_from_result_metadata(monkeypatch):
     )
     with tempfile.TemporaryDirectory() as tmp:
         result = _make_result(tmp, "主稿文本")
-        result.metadata = {"model": "large-v3", "prompt_theme": "fengshen"}
+        result.metadata = {"model": "large-v3", "prompt_themes": ["fengshen"]}
         pipeline = mock.MagicMock()
         pipeline.settings = SimpleNamespace(model="large-v3", engine="faster-whisper")
         pipeline._create_transcriber.return_value = _StubTranscriber("对照文本")
 
         run_cross_check(pipeline, result, "small")
-        assert captured["theme"] == "fengshen"
+        assert captured["themes"] == ["fengshen"]
+
+        # 旧稿件只有单题材字段 → 包装成列表
+        result1 = _make_result(tmp, "主稿文本")
+        result1.metadata = {"model": "large-v3", "prompt_theme": "fengshen"}
+        pipeline._create_transcriber.return_value = _StubTranscriber("对照文本")
+        run_cross_check(pipeline, result1, "small")
+        assert captured["themes"] == ["fengshen"]
 
         # metadata 无题材 → 回退 settings
         result2 = _make_result(tmp, "主稿文本")
@@ -262,4 +269,4 @@ def test_run_cross_check_reuses_theme_from_result_metadata(monkeypatch):
         )
         pipeline._create_transcriber.return_value = _StubTranscriber("对照文本")
         run_cross_check(pipeline, result2, "small")
-        assert captured["theme"] == "kaoyan"
+        assert captured["themes"] == ["kaoyan"]

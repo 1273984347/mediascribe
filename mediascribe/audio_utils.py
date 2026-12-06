@@ -329,3 +329,68 @@ def probe_duration_seconds(path: Path) -> Optional[float]:
         return float(out.stdout.decode("utf-8", errors="replace").strip())
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------------------
+# V1 (2026-12-07 郭芙场复盘): 回听裁剪工具 — W3 回听窗口纪律的工具化
+# ---------------------------------------------------------------------------
+
+
+def parse_timestamp_arg(value: str) -> float:
+    """解析时间戳参数: ``"155"`` 秒 / ``"mm:ss"`` / ``"hh:mm:ss"`` → 秒。"""
+    text = str(value or "").strip()
+    if not text:
+        raise ValueError("空时间戳")
+    parts = text.split(":")
+    if len(parts) > 3 or any(not p.isdigit() for p in parts):
+        raise ValueError(f"非法时间戳: {value!r} (支持 秒 / mm:ss / hh:mm:ss)")
+    seconds = 0.0
+    for part in parts:
+        seconds = seconds * 60 + float(part)
+    return seconds
+
+
+def extract_clip(
+    audio_path: Path,
+    start_seconds: float,
+    duration_seconds: float,
+    out_path: Path,
+    *,
+    timeout: Optional[float] = None,
+) -> Path:
+    """从音频切出回听片段 (W3 回听窗口纪律的工具化, 2026-12-07)。
+
+    审校场景: verify 报告的时间戳存疑点, 一键切 10 秒 wav 供人工回听
+    （媒体清理前裁决「三采样一致碎片」）。
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError(t("FF_NOT_FOUND"))
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{float(start_seconds):.3f}",
+        "-t",
+        f"{float(duration_seconds):.3f}",
+        "-i",
+        str(audio_path),
+        "-vn",
+        "-acodec",
+        "pcm_s16le",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        str(out_path),
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if result.returncode != 0:
+        raise RuntimeError(f"片段裁剪失败: {result.stderr[:300]}")
+    if not out_path.exists():
+        raise RuntimeError(f"片段裁剪未产出文件: {out_path}")
+    return out_path

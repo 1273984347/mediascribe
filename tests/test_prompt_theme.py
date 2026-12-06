@@ -102,7 +102,9 @@ def test_post_process_theme_filters_contextual_terms(tmp_path, monkeypatch):
     monkeypatch.setattr(
         learn_module,
         "get_learned_terms",
-        lambda path=None, theme=None: {"李根": "李艮"} if theme == "fengshen" else {},
+        lambda path=None, theme=None, themes=None: (
+            {"李根": "李艮"} if theme == "fengshen" or themes == ["fengshen"] else {}
+        ),
     )
     text = "巡海夜叉李根来了"
     assert pp_module.post_process_transcript(text, merge_env=False, theme="fengshen") == (
@@ -197,8 +199,9 @@ def test_detect_theme_keywords_not_single_char():
 def test_auto_prompt_for_source_passes_theme(monkeypatch):
     captured = {}
 
-    def fake_get_prompt_terms(path=None, theme=None):
+    def fake_get_prompt_terms(path=None, theme=None, themes=None, vocab_nouns=None):
         captured["theme"] = theme
+        captured["themes_kwarg"] = themes
         if theme == "fengshen":
             return "视频中可能涉及以下专有名词：李艮"
         return ""
@@ -216,22 +219,24 @@ def test_auto_prompt_uses_settings_prompt_theme(monkeypatch):
     """TranscribeStage.run 的实际路径(_auto_prompt)从 settings 取题材。"""
     captured = {}
 
-    def fake_get_prompt_terms(path=None, theme=None):
-        captured["theme"] = theme
+    def fake_get_prompt_terms(path=None, theme=None, themes=None, vocab_nouns=None):
+        captured["themes"] = themes
         return ""
 
     monkeypatch.setattr(learn_module, "get_prompt_terms", fake_get_prompt_terms)
     settings = Settings(prompt_theme="fengshen")
     ctx = SimpleNamespace(settings=settings, source=SimpleNamespace(kind="douyin"))
     TranscribeStage._auto_prompt(ctx)
-    assert captured["theme"] == "fengshen"
+    # 手动值兜底为单元素列表（L2 多题材统一走列表口径）
+    assert captured["themes"] == ["fengshen"]
 
 
 def test_build_prompt_passes_theme(monkeypatch):
     captured = {}
 
-    def fake_get_prompt_terms(path=None, theme=None):
+    def fake_get_prompt_terms(path=None, theme=None, themes=None, vocab_nouns=None):
         captured["theme"] = theme
+        captured["themes_kwarg"] = themes
         return ""
 
     monkeypatch.setattr(learn_module, "get_prompt_terms", fake_get_prompt_terms)
@@ -287,17 +292,24 @@ def test_seed_prompt_terms_by_theme_wellformed():
             seen.add(term)
 
 
-@pytest.mark.parametrize("theme", ["fengshen", "xiyou", "shendiao"])
+@pytest.mark.parametrize(
+    "theme",
+    ["fengshen", "xiyou", "shendiao", "shediao", "yitian", "tianlong", "xiaoao", "luding"],
+)
 def test_seed_covers_theme_canonical_names(theme):
     mod = _load_seed_module()
     terms = set(mod.PROMPT_TERMS_BY_THEME[theme])
-    if theme == "fengshen":
-        required = ("李艮", "九湾河", "文殊广法天尊", "敖丙", "陈塘关")
-    elif theme == "shendiao":  # 郭芙场 (2026-12-06)
-        required = ("郭芙", "芙妹", "耶律齐", "风陵渡口", "襄儿", "柯镇恶")
-    else:  # xiyou (U5)
-        required = ("孙悟空", "唐僧", "金箍棒", "花果山", "西天取经")
-    for name in required:
+    required_by_theme = {
+        "fengshen": ("李艮", "九湾河", "文殊广法天尊", "敖丙", "陈塘关"),
+        "xiyou": ("孙悟空", "唐僧", "金箍棒", "花果山", "西天取经"),
+        "shendiao": ("郭芙", "芙妹", "耶律齐", "风陵渡口", "襄儿", "柯镇恶"),
+        "shediao": ("郭靖", "黄蓉", "江南七怪", "九阴真经", "降龙十八掌"),
+        "yitian": ("张无忌", "赵敏", "屠龙刀", "乾坤大挪移", "光明顶"),
+        "tianlong": ("乔峰", "段誉", "虚竹", "六脉神剑", "聚贤庄"),
+        "xiaoao": ("令狐冲", "东方不败", "任我行", "辟邪剑谱", "独孤九剑"),
+        "luding": ("韦小宝", "鳌拜", "陈近南", "天地会", "神龙教"),
+    }
+    for name in required_by_theme[theme]:
         assert name in terms, f"{theme} 词表缺 {name}"
 
 
@@ -490,3 +502,269 @@ def test_transcribe_stage_startup_check_passes_when_ram_ok(monkeypatch, tmp_path
     with pytest.raises(Exception) as exc:
         TranscribeStage(transcriber=None).run(ctx)
     assert not isinstance(exc.value, ResourcePressureError)
+
+
+# ---------------------------------------------------------------------------
+# ② L2 内容匹配试点 (2026-12-07, 用户拍板"按内容匹配选择注入"):
+# L1 标题未命中/不确定时, small 模型便宜首转 → 对全库题材词表模糊打分
+# （完全匹配 + 拼音子串，n-gram 误听容错）→ 命中题材的专名联合注入。
+# ---------------------------------------------------------------------------
+
+
+def test_detect_themes_returns_all_hits():
+    detect_themes = learn_module.detect_themes
+    assert detect_themes("郭芙大战金轮法王") == ["shendiao"]
+    assert set(detect_themes("郭靖黄蓉的襄阳，杨过的神雕")) == {"shendiao", "shediao"}
+    assert detect_themes("跟题材无关的文本") == []
+
+
+def test_match_themes_by_content(tmp_path):
+    match = learn_module.match_themes_by_content
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    for theme, nouns in {
+        "shendiao": ("郭芙", "芙妹", "耶律齐", "风陵渡口"),
+        "xiyou": ("孙悟空", "唐僧", "金箍棒"),
+    }.items():
+        for n in nouns:
+            db.terms[db._key("", n)] = Correction(
+                wrong="", right=n, count=1, confirmed=True, prompt_only=True, theme=theme
+            )
+    _save_db(db, store)
+    # 精确命中 ≥2 → shendiao 入选, xiyou 不入选
+    assert match("芙妹昨天骂了耶律齐", path=store) == ["shendiao"]
+    # 拼音容错: 首转误听"郭福/福妹"(guofu/fumei 同拼音) 也算命中
+    assert match("郭福和福妹都来了", path=store, min_hits=2) == ["shendiao"]
+    # 无命中 → 空表(不乱注入)
+    assert match("完全无关的内容", path=store) == []
+
+
+def test_get_prompt_terms_multi_theme_queue(tmp_path):
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    db.terms[db._key("", "郭芙")] = Correction(
+        wrong="", right="郭芙", count=1, confirmed=True, prompt_only=True, theme="shendiao"
+    )
+    db.terms[db._key("", "郭靖")] = Correction(
+        wrong="", right="郭靖", count=1, confirmed=True, prompt_only=True, theme="shediao"
+    )
+    db.terms[db._key("旧错", "旧词")] = Correction(
+        wrong="旧错", right="旧词", count=1, confirmed=True
+    )
+    _save_db(db, store)
+    prompt = get_prompt_terms(path=store, themes=["shendiao", "shediao"])
+    body = prompt.split("：", 1)[1]
+    rights = [t for t in body.split("、") if t]
+    # 多词表按 themes 顺序队首联合注入, 普通词殿后
+    assert rights[:2] == ["郭芙", "郭靖"]
+    assert rights[2] == "旧词"
+
+
+def test_get_active_terms_multi_theme(tmp_path):
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    db.terms[db._key("郭福", "郭芙")] = Correction(
+        wrong="郭福", right="郭芙", count=1, confirmed=True, theme="shendiao"
+    )
+    db.terms[db._key("旧错", "旧词")] = Correction(
+        wrong="旧错", right="旧词", count=1, confirmed=True
+    )
+    _save_db(db, store)
+    assert get_learned_terms(path=store, themes=["shendiao"]) == {
+        "郭福": "郭芙",
+        "旧错": "旧词",
+    }
+    assert get_learned_terms(path=store, themes=["xiyou"]) == {"旧错": "旧词"}
+
+
+class TestVocabDetectStage:
+    def _ctx(self, tmp_path):
+        from mediascribe.pipeline_stages import PipelineContext
+
+        settings = Settings(workspace_root=tmp_path)
+        ctx = PipelineContext(settings=settings, source_input="https://v.douyin.com/x/")
+        ctx.audio_path = tmp_path / "a.wav"
+        ctx.raise_if_cancelled = lambda: None
+        ctx.language = None
+        return ctx
+
+    def test_should_run_only_when_l1_missed(self, tmp_path):
+        from mediascribe.pipeline_stages import VocabDetectStage
+
+        stage = VocabDetectStage(transcriber_factory=lambda: None)
+        ctx = self._ctx(tmp_path)
+        assert stage.should_run(ctx) is True
+        ctx.prompt_themes = ["shendiao"]
+        assert stage.should_run(ctx) is False
+
+    def test_run_matches_themes_from_first_pass(self, monkeypatch, tmp_path):
+        from mediascribe.pipeline_stages import VocabDetectStage
+
+        class _FakeTranscriber:
+            def transcribe(self, audio_path, *, prompt=None, progress=None, language=None, **kw):
+                return {
+                    "text": "芙妹昨天骂了耶律齐 郭芙很生气",
+                    "segments": [{"text": "芙妹昨天骂了耶律齐", "start": 0.0}],
+                }
+
+        stage = VocabDetectStage(transcriber_factory=lambda: _FakeTranscriber())
+        ctx = self._ctx(tmp_path)
+        ctx = stage.run(ctx)
+        assert ctx.prompt_themes == ["shendiao"]
+        assert ctx.prompt_theme == "shendiao"
+
+    def test_run_fail_open_on_error(self, monkeypatch, tmp_path):
+        from mediascribe.pipeline_stages import VocabDetectStage
+
+        def _boom():
+            raise RuntimeError("no engine")
+
+        stage = VocabDetectStage(transcriber_factory=_boom)
+        ctx = self._ctx(tmp_path)
+        ctx = stage.run(ctx)
+        assert ctx.prompt_themes == []
+
+
+def test_auto_prompt_uses_prompt_themes_list(monkeypatch):
+    captured = {}
+
+    def fake_get_prompt_terms(path=None, theme=None, themes=None, vocab_nouns=None):
+        captured["themes"] = themes
+        return ""
+
+    monkeypatch.setattr(learn_module, "get_prompt_terms", fake_get_prompt_terms)
+    ctx = SimpleNamespace(
+        settings=Settings(),
+        source=SimpleNamespace(kind="douyin"),
+        prompt_themes=["shendiao", "shediao"],
+    )
+    TranscribeStage._auto_prompt(ctx)
+    assert captured["themes"] == ["shendiao", "shediao"]
+
+
+def test_cross_check_theme_list_from_metadata(monkeypatch, tmp_path):
+    from mediascribe.cross_check import _build_prompt
+
+    captured = {}
+
+    def fake_get_prompt_terms(path=None, theme=None, themes=None, vocab_nouns=None):
+        captured["themes"] = themes
+        return ""
+
+    monkeypatch.setattr(learn_module, "get_prompt_terms", fake_get_prompt_terms)
+    _build_prompt("douyin", themes=["shendiao", "shediao"])
+    assert captured["themes"] == ["shendiao", "shediao"]
+
+
+# ---------------------------------------------------------------------------
+# 路径一 (2026-12-07, 外部研究输入): 门控 + top-k 检索注入——题材命中后
+# 只注入**内容里有证据的词目**（精确/拼音命中，按命中排序，上限 k），
+# 未命中词目不进 prompt（宁空勿塞）；prompt 预算不随词表大小摊薄。
+# ---------------------------------------------------------------------------
+
+
+def test_match_vocab_ranks_and_caps(tmp_path):
+    match_vocab = learn_module.match_vocab
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    for theme, nouns in {
+        "shendiao": ("郭芙", "芙妹", "耶律齐", "风陵渡口", "绝情谷"),
+        "xiyou": ("孙悟空", "唐僧", "金箍棒"),
+    }.items():
+        for n in nouns:
+            db.terms[db._key("", n)] = Correction(
+                wrong="", right=n, count=1, confirmed=True, prompt_only=True, theme=theme
+            )
+    _save_db(db, store)
+    # 内容证据: 郭芙(拼音误听郭福也命中)+芙妹+耶律齐; 风陵渡口/绝情谷无证据
+    text = "郭福和福妹骂耶律齐 杨过来了"
+    themes, nouns = match_vocab(text, path=store)
+    assert themes == ["shendiao"]
+    # 排序: 精确命中(耶律齐)优先于拼音命中(郭芙/芙妹——"郭福/福妹"同拼音)
+    assert nouns[0] == "耶律齐"
+    assert set(nouns) == {"郭芙", "芙妹", "耶律齐"}
+    # xiyou 词目零证据 → 不出现
+    assert all(n not in nouns for n in ("孙悟空", "唐僧", "金箍棒"))
+
+
+def test_match_vocab_k_cap_and_min_hits(tmp_path):
+    match_vocab = learn_module.match_vocab
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    for n in ("词一", "词二", "词三"):
+        db.terms[db._key("", n)] = Correction(
+            wrong="", right=n, count=1, confirmed=True, prompt_only=True, theme="t1"
+        )
+    _save_db(db, store)
+    # 仅 1 词命中 → 低于 min_hits=2 → 空表(宁空勿塞)
+    assert match_vocab("只有词一出现", path=store) == ([], [])
+    # 全命中 + k 上限
+    themes, nouns = match_vocab("词一 词二 词三都在", path=store, k=2)
+    assert themes == ["t1"]
+    assert len(nouns) == 2
+
+
+def test_get_prompt_terms_vocab_nouns_override(tmp_path):
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    db.terms[db._key("", "郭芙")] = Correction(
+        wrong="", right="郭芙", count=1, confirmed=True, prompt_only=True, theme="shendiao"
+    )
+    db.terms[db._key("", "绝情谷")] = Correction(
+        wrong="", right="绝情谷", count=1, confirmed=True, prompt_only=True, theme="shendiao"
+    )
+    db.terms[db._key("旧错", "旧词")] = Correction(
+        wrong="旧错", right="旧词", count=1, confirmed=True
+    )
+    _save_db(db, store)
+    # vocab_nouns 给定时: 只注入有内容证据的词目(绝情谷无证据不进 prompt),
+    # 普通词 recency 填满剩余预算
+    prompt = get_prompt_terms(path=store, themes=["shendiao"], vocab_nouns=["郭芙"])
+    body = prompt.split("：", 1)[1]
+    rights = [t for t in body.split("、") if t]
+    assert rights[0] == "郭芙"
+    assert "绝情谷" not in rights
+    assert "旧词" in rights
+
+
+def test_vocab_stage_sets_vocab_nouns(tmp_path):
+    from mediascribe.pipeline_stages import VocabDetectStage
+
+    class _FakeTranscriber:
+        def transcribe(self, audio_path, *, prompt=None, progress=None, language=None, **kw):
+            return {"text": "芙妹昨天骂了耶律齐 郭芙很生气", "segments": []}
+
+    stage = VocabDetectStage(transcriber_factory=lambda: _FakeTranscriber())
+    settings = Settings(workspace_root=tmp_path)
+    ctx = SimpleNamespace(
+        settings=settings,
+        source_input="x",
+        audio_path=tmp_path / "a.wav",
+        language=None,
+        raise_if_cancelled=lambda: None,
+    )
+    ctx = stage.run(ctx)
+    assert ctx.prompt_themes == ["shendiao"]
+    # 路径一核心断言: 注入的是有内容证据的词目子集, 而非整张词表
+    assert set(ctx.vocab_nouns) <= {"郭芙", "芙妹", "耶律齐", "风陵渡口", "绝情谷"}
+    assert "郭芙" in ctx.vocab_nouns
+
+
+def test_auto_prompt_passes_vocab_nouns(monkeypatch):
+    captured = {}
+
+    def fake(path=None, theme=None, themes=None, vocab_nouns=None):
+        captured["themes"] = themes
+        captured["vocab_nouns"] = vocab_nouns
+        return ""
+
+    monkeypatch.setattr(learn_module, "get_prompt_terms", fake)
+    ctx = SimpleNamespace(
+        settings=Settings(),
+        source=SimpleNamespace(kind="douyin"),
+        prompt_themes=["shendiao"],
+        vocab_nouns=["郭芙", "芙妹"],
+    )
+    TranscribeStage._auto_prompt(ctx)
+    assert captured["themes"] == ["shendiao"]
+    assert captured["vocab_nouns"] == ["郭芙", "芙妹"]

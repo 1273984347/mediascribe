@@ -61,6 +61,10 @@ __all__ = [
     "EditLearnReport",
     "get_learned_terms",
     "get_prompt_terms",
+    "detect_theme",
+    "detect_themes",
+    "match_themes_by_content",
+    "match_vocab",
     "confirm_term",
     "remove_term",
     "export_terms",
@@ -89,23 +93,167 @@ THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
     # 注入时 专名误识 30+ 处（郭福/福妹/耶律奇/风陵渡/襄儿/镇关西），实证
     # 词表防错空间
     "shendiao": ("神雕", "郭芙", "杨过", "小龙女", "过芙", "绝情谷", "襄阳", "金轮法王", "全真"),
+    # 金庸系按作品细分 (2026-12-07, 用户拍板"按内容匹配选择注入"):
+    # 每个作品独立词表, 匹配器(L1 标题/L2 内容)只注入命中词表——
+    # 跨作品专名(郭靖/黄蓉/桃花岛等)归其"主作品"词表, 靠 L2 多词表
+    # 联合注入覆盖跨作品内容
+    "shediao": ("射雕", "郭靖", "黄蓉", "九阴真经", "江南七怪", "华山论剑", "降龙十八掌", "东邪"),
+    "yitian": ("倚天", "张无忌", "赵敏", "屠龙刀", "乾坤大挪移", "明教", "光明顶", "周芷若"),
+    "tianlong": ("天龙八部", "乔峰", "段誉", "虚竹", "六脉神剑", "天山童姥", "慕容复", "聚贤庄"),
+    "xiaoao": (
+        "笑傲江湖",
+        "令狐冲",
+        "东方不败",
+        "任我行",
+        "岳不群",
+        "辟邪剑谱",
+        "独孤九剑",
+        "五岳剑派",
+    ),
+    "luding": ("鹿鼎记", "韦小宝", "鳌拜", "陈近南", "建宁公主", "神龙教", "天地会", "四十二章经"),
 }
 
 
-def detect_theme(*texts: Optional[str]) -> Optional[str]:
-    """按 :data:`THEME_KEYWORDS` 在标题/输入文本中探测题材。
+def detect_themes(*texts: Optional[str]) -> list[str]:
+    """按 :data:`THEME_KEYWORDS` 在标题/输入文本中探测**全部**命中题材。
 
-    U1 (2026-12-06): 下载完成后对视频标题跑一次, 命中题材则把该题材
-    的 prompt_only 专名自动注入 initial_prompt — 用户不再需要手动
-    ``--prompt-theme``。任一文本包含任一关键字即返回该题材(多题材
-    命中时取关键字表声明序的第一个); 全部未命中返回 None。
+    (② L2, 2026-12-07): L1 标题匹配升级——返回所有命中题材（关键表声明序）,
+    供调用方在多候选时走 L2 内容匹配消歧; 空表 = L1 未命中。
     """
+    hits: list[str] = []
     for theme, keywords in THEME_KEYWORDS.items():
         for kw in keywords:
             for text in texts:
                 if text and kw in text:
-                    return theme
-    return None
+                    hits.append(theme)
+                    break
+            else:
+                continue
+            break
+    return hits
+
+
+def detect_theme(*texts: Optional[str]) -> Optional[str]:
+    """返回首个命中题材（兼容单题材时代的调用方）。"""
+    hits = detect_themes(*texts)
+    return hits[0] if hits else None
+
+
+def _pinyin_lower(s: str) -> Optional[str]:
+    try:
+        from pypinyin import lazy_pinyin
+
+        return "".join(lazy_pinyin(s)).lower()
+    except Exception:
+        return None
+
+
+def match_themes_by_content(
+    text: str,
+    *,
+    min_hits: int = 2,
+    path: Optional[Path] = None,
+) -> list[str]:
+    """L2 内容匹配 — 用首转文本对全库 prompt_only 词表模糊打分。
+
+    打分口径：题材内**不同词目**的命中数（完全子串命中，或拼音无调子串
+    命中——首转误听如「郭福→郭芙」拼音全同仍算命中）；命中数 ≥
+    ``min_hits`` 的题材入选，按命中数降序返回。pypinyin 不可用时降级为
+    仅精确匹配。空文本/空词表返回空表（不乱注入）。
+    """
+    text = str(text or "").strip()
+    if not text:
+        return []
+    db = _load_db(path)
+    nouns_by_theme: dict[str, list[str]] = {}
+    for c in db.terms.values():
+        if c.prompt_only and c.theme:
+            nouns_by_theme.setdefault(c.theme, []).append(c.right)
+    if not nouns_by_theme:
+        return []
+    py_text = _pinyin_lower(text)
+    scored: list[tuple[int, str]] = []
+    for theme, nouns in nouns_by_theme.items():
+        hits = 0
+        for noun in nouns:
+            if not noun:
+                continue
+            if noun in text:
+                hits += 1
+                continue
+            py_noun = _pinyin_lower(noun)
+            if py_noun and py_text and py_noun in py_text:
+                hits += 1
+        if hits >= min_hits:
+            scored.append((hits, theme))
+    scored.sort(key=lambda pair: (-pair[0], pair[1]))
+    return [theme for _, theme in scored]
+
+
+def match_vocab(
+    text: str,
+    *,
+    min_hits: int = 2,
+    k: int = 20,
+    path: Optional[Path] = None,
+) -> tuple[list[str], list[str]]:
+    """路径一（2026-12-07, 外部研究输入）: 门控 + 词目级 top-k 检索。
+
+    与 :func:`match_themes_by_content` 的差异：题材命中后**不再全量注入
+    该词表**，只返回**有内容证据的词目**（精确或拼音命中，题材命中数
+    降序、词表序次之），上限 ``k``（prompt 预算不随词表大小摊薄）。
+    未命中词目不注入——「宁空勿塞」。题材级门控仍要求命中数 ≥
+    ``min_hits``。未命中返回 (空, 空)。
+    """
+    text = str(text or "").strip()
+    if not text:
+        return [], []
+    db = _load_db(path)
+    nouns_by_theme: dict[str, list[str]] = {}
+    for c in db.terms.values():
+        if c.prompt_only and c.theme:
+            nouns_by_theme.setdefault(c.theme, []).append(c.right)
+    if not nouns_by_theme:
+        return [], []
+    py_text = _pinyin_lower(text)
+    scored: list[tuple[int, str]] = []
+    evidenced: list[tuple[int, str, str, int]] = []  # (词表序, 词目, 题材, 命中类型)
+    theme_score: dict[str, int] = {}
+    theme_order: dict[str, int] = {}
+    for order, (theme, nouns) in enumerate(nouns_by_theme.items()):
+        hits = 0
+        for noun in nouns:
+            if not noun:
+                continue
+            kind = 0
+            if noun in text:
+                kind = 2  # 精确命中优先
+            else:
+                py_noun = _pinyin_lower(noun)
+                if py_noun and py_text and py_noun in py_text:
+                    kind = 1  # 拼音命中（容错首转误听）
+            if kind:
+                hits += 1
+                evidenced.append((order, noun, theme, kind))
+        if hits >= min_hits:
+            scored.append((hits, theme))
+            theme_score[theme] = hits
+            theme_order[theme] = order
+    scored.sort(key=lambda pair: (-pair[0], pair[1]))
+    themes = [theme for _, theme in scored]
+    if not themes:
+        return [], []
+    # 词目排序: 题材命中数降序 → 精确命中优先 → 词表序
+    evidenced.sort(key=lambda e: (-theme_score.get(e[2], 0), -e[3], theme_order.get(e[2], 0)))
+    nouns_out: list[str] = []
+    seen: set[str] = set()
+    for _, noun, theme, _kind in evidenced:
+        if theme in theme_score and noun not in seen:
+            seen.add(noun)
+            nouns_out.append(noun)
+        if len(nouns_out) >= k:
+            break
+    return themes, nouns_out[:k]
 
 
 # ---------------------------------------------------------------------------
@@ -204,18 +352,25 @@ class LearnedTermsDB:
             return True
         return False
 
-    def get_active_terms(self, theme: Optional[str] = None) -> dict[str, str]:
+    def get_active_terms(
+        self,
+        theme: Optional[str] = None,
+        themes: Optional[Sequence[str]] = None,
+    ) -> dict[str, str]:
         """获取应生效的术语映射 (已确认 + 达到阈值)。
 
         U2 (2026-12-06): 非 ``prompt_only`` 条目带 ``theme`` 时为
         **contextual 条目** — 仅当请求题材与之匹配时生效(「李根→李艮」
         类错误写法是真实人名的专名, 全局替换有误伤风险, 题材内替换
         兜底); themeless 条目保持全局生效。
+        (② L2, 2026-12-07): ``themes`` 支持多题材——contextual 条目的
+        theme 命中其中任一即生效。
         """
+        selected = set(themes) if themes else ({theme} if theme else set())
         return {
             c.wrong: c.right
             for c in self.terms.values()
-            if c.should_apply() and (not c.theme or c.theme == theme)
+            if c.should_apply() and (not c.theme or c.theme in selected)
         }
 
     def get_unconfirmed(self) -> list[Correction]:
@@ -555,20 +710,29 @@ def learn(
     return db
 
 
-def get_learned_terms(path: Optional[Path] = None, theme: Optional[str] = None) -> dict[str, str]:
+def get_learned_terms(
+    path: Optional[Path] = None,
+    theme: Optional[str] = None,
+    themes: Optional[Sequence[str]] = None,
+) -> dict[str, str]:
     """获取应生效的术语映射 (已确认 + 达到阈值)。
 
-    ``theme`` (U2, 2026-12-06): 带 theme 的 contextual 条目仅当题材
-    命中时纳入 — 见 :meth:`LearnedTermsDB.get_active_terms`。
+    ``theme`` / ``themes`` (U2/② L2): 带 theme 的 contextual 条目仅当
+    题材命中时纳入 — 见 :meth:`LearnedTermsDB.get_active_terms`。
 
     Returns
     -------
     ``{wrong: right}`` 字典,可直接用于 ``str.replace``。
     """
-    return _load_db(path).get_active_terms(theme=theme)
+    return _load_db(path).get_active_terms(theme=theme, themes=themes)
 
 
-def get_prompt_terms(path: Optional[Path] = None, theme: Optional[str] = None) -> str:
+def get_prompt_terms(
+    path: Optional[Path] = None,
+    theme: Optional[str] = None,
+    themes: Optional[Sequence[str]] = None,
+    vocab_nouns: Optional[Sequence[str]] = None,
+) -> str:
     """获取用于 Whisper prompt 的自然语言术语字符串。
 
     把已确认的正确词融入自然语言句子,而非术语堆砌,
@@ -584,6 +748,10 @@ def get_prompt_terms(path: Optional[Path] = None, theme: Optional[str] = None) -
     (seed 插入序靠后时 reversed 会偶然把题材词排前, 但此后任何
     learn 入库都会插队, 必须显式分区)。
 
+    ② L2 (2026-12-07): ``themes`` 支持多题材联合注入——题材组按
+    ``themes`` 列表顺序排队首（组内 recency），命中多的题材由调用方
+    排前面。``themes`` 给定时覆盖单 ``theme``。
+
     注入优先级 (2026-10-02 批四): **最近入库/回填的优先** — terms dict
     保持插入序, 直接倒序取, 上限 40 条 (Whisper prompt ~224 tokens
     安全上限内)。旧实现按 count 降序, 但 seed 脚本 ``--force`` 重灌走
@@ -593,32 +761,47 @@ def get_prompt_terms(path: Optional[Path] = None, theme: Optional[str] = None) -
     ``post_process_transcript`` 事后替换兜底 (不受上限影响)。
     """
     db = _load_db(path)
+    theme_list = list(themes) if themes else ([theme] if theme else [])
+    vocab_list = [v for v in (vocab_nouns or []) if v]
     entries = [
         c
         for c in db.terms.values()
-        if c.should_apply() or (c.prompt_only and bool(theme) and c.theme == theme)
+        if c.should_apply()
+        or (c.prompt_only and bool(c.theme) and c.theme in theme_list)
+        or (bool(vocab_list) and c.right in vocab_list)
     ]
     if not entries:
         return ""
     themed: list[str] = []
     regular: list[str] = []
     seen: set[str] = set()
-
-    def _push(c: "Correction") -> None:
+    # 路径一 (2026-12-07): vocab_nouns（内容证据词目）显式队首——题材命中
+    # 后只注入有证据的词目, 未命中词目不进 prompt（宁空勿塞）
+    for v in vocab_list:
+        if v not in seen:
+            seen.add(v)
+            themed.append(v)
+    # U4/② L2: 无 vocab_nouns 时退回题材分组队首（L1 纯标题路径）
+    if not vocab_list:
+        for t in theme_list:
+            for c in reversed(entries):
+                if c.prompt_only and c.theme == t and c.right and c.right not in seen:
+                    seen.add(c.right)
+                    themed.append(c.right)
+    for c in reversed(entries):
+        if c.right in seen:
+            continue
+        if c.prompt_only and bool(c.theme):
+            if vocab_list:
+                # 路径一: vocab_nouns 给定时, 无内容证据的题材词目不注入
+                # （宁空勿塞——题材词表不随命中摊薄 prompt 预算）
+                continue
+            if c.theme in theme_list:
+                continue  # L1 路径: 已按题材组入队首
         right = c.right
         if right and right not in seen:
             seen.add(right)
             regular.append(right)
-
-    # U4: 题材专名组(倒序 recency)显式队首
-    if theme:
-        for c in reversed(entries):
-            if c.prompt_only and c.theme == theme and c.right and c.right not in seen:
-                seen.add(c.right)
-                themed.append(c.right)
-    for c in reversed(entries):
-        if not (c.prompt_only and c.theme == theme):
-            _push(c)
     rights = (themed + regular)[:40]
     if not rights:
         return ""
