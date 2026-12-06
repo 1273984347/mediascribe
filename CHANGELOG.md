@@ -51,6 +51,21 @@ precedence:
   text, and `--cross-check` reuses the same theme so both passes share one
   prompt. Config key `prompt_theme`; seed catalog in
   `scripts/pipeline/seed_learned_terms.py` (`PROMPT_TERMS_BY_THEME`).
+- Automatic theme detection from the video title (2026-12-06 U1): after
+  download the title is matched against per-theme keywords (`哪吒/封神/龙宫` →
+  `fengshen`, `孙悟空/唐僧/西游` → `xiyou`); the resolved theme is stored in
+  `ctx` and the metadata JSON (`prompt_theme`) and reused by `--cross-check`.
+  `--prompt-theme` remains as a manual override.
+- Theme-scoped contextual replacements (2026-12-06 U2): learned-term entries
+  with a theme but not `prompt_only` replace text only while that theme is
+  active — enabling pairs whose wrong form is a real word/name
+  (李根→李艮, seeded for `fengshen`) without global false positives.
+- Conservative edit learning (`learn edit --conservative --pending-out`,
+  2026-12-06 U3): only candidates whose corrected form matches the known
+  vocabulary are auto-accepted; the rest are written to a human-review
+  markdown list instead of the library.
+- Xiyou (西游记) themed prompt catalog (2026-12-06 U5) for the 采访唐僧/
+  采访孙悟空 series.
 - Low-confidence segment warnings (2026-12-06): faster-whisper keeps
   `avg_logprob` / `compression_ratio` per segment; segments below conservative
   thresholds (logprob < -0.8 or ratio > 2.4) produce a visible warning line in

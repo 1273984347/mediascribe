@@ -353,3 +353,57 @@ class TestLearnIntegration:
             result = post_process_transcript("青年人是长心的", merge_learned=True)
             # Should NOT be replaced (count=1, below threshold)
             assert "长心的" in result
+
+
+# ---------------------------------------------------------------------------
+# U3 (2026-12-06): learn edit 保守闸 — 仅 right 命中库内已知正确词的
+# 候选自动入库, 其余进待审清单。防「语境级修正被语义脑补入库」的
+# 10-08 类事故, 同时让单集审校顺手完成回填。
+# ---------------------------------------------------------------------------
+class TestLearnFromEditTriaged:
+    def test_known_right_accepted_unknown_right_pending(self, tmp_path: Path):
+        from mediascribe.learn import learn_from_edit_triaged
+
+        store = tmp_path / "terms.json"
+        learn([("马元", "马原")], path=store)  # 库内已知 right: 马原
+        confirm_term("马元", "马原", path=store)  # 人工核定, 进 active 表
+
+        original = "马元是必修课,获取病是汉代名将"
+        corrected = "马原是必修课,霍去病是汉代名将"
+        db, report = learn_from_edit_triaged(original, corrected, source="test", path=store)
+        # n-gram 分词会把同一处修正拆成重叠复合对; 只要 right 命中
+        # 已知词(子串级)即收
+        assert any("马原" in r for _, r, _ in report.accepted)
+        assert any("霍去病" in r for _, r, _ in report.pending)
+        assert any("获取" in w for w, _, _ in report.pending)
+        # 只有 accepted 进库(含其 n-gram 复合对); pending 不写库
+        active = db.get_active_terms()
+        assert "马元" in active
+        assert not any("霍去" in w or "获取" in w for w in active)
+        assert ("获取病", "霍去病") not in [(c.wrong, c.right) for c in db.terms.values()]
+
+    def test_accepted_count_increases_confirmed_by_known_pair(self, tmp_path: Path):
+        from mediascribe.learn import learn_from_edit_triaged
+
+        store = tmp_path / "terms.json"
+        original = "马元和马元重复出现"
+        corrected = "马原和马原重复出现"
+        db, report = learn_from_edit_triaged(original, corrected, path=store)
+        assert len(report.accepted) == 0  # 库为空 → 全部 pending
+        assert db.stats()["total"] == 0
+
+    def test_write_pending_review_md(self, tmp_path: Path):
+        from mediascribe.learn import write_pending_review_md
+
+        out = tmp_path / "pending.md"
+        write_pending_review_md(
+            [("获取病", "霍去病", "霍去病是汉代名将"), ("获取病", "霍去病", "霍去病北击匈奴")],
+            out,
+            source="douyin_123",
+        )
+        text = out.read_text(encoding="utf-8")
+        assert "获取病" in text and "霍去病" in text
+        assert "douyin_123" in text
+        # 同对重复出现合并为一行并标注次数
+        assert text.count("霍去病是汉代名将") == 1
+        assert "×2" in text

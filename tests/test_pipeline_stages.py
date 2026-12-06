@@ -21,6 +21,7 @@ import json
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -208,6 +209,61 @@ class TestDownloadStage(unittest.TestCase):
         fake_dl.download.assert_called_once()
         self.assertEqual(ctx.base_name, "from-static")
         self.assertEqual(ctx.video_path, Path("/tmp/v.mp4"))
+
+    def _dl_ctx(self, settings=None):
+        ctx = PipelineContext(settings=settings or _fake_settings(Path("/tmp")), source_input="x")
+        ctx.source = _url_fake_source()
+        return ctx
+
+    def test_run_resolves_prompt_theme_from_title(self):
+        """U1: 下载完成后按标题自动命中题材。"""
+        fake_dl = mock.MagicMock(name="StaticDownloader")
+        fake_dl.download.return_value = DownloadResult(
+            source=_url_fake_source(),
+            video_path=Path("/tmp/v.mp4"),
+            title="采访夜叉李艮：你这么丑，活该被哪吒打死",
+            metadata={},
+        )
+        s = DownloadStage(downloader=fake_dl)
+        ctx = s.run(self._dl_ctx())
+        self.assertEqual(ctx.prompt_theme, "fengshen")
+
+    def test_run_prompt_theme_none_when_title_no_match(self):
+        fake_dl = mock.MagicMock(name="StaticDownloader")
+        fake_dl.download.return_value = DownloadResult(
+            source=_url_fake_source(),
+            video_path=Path("/tmp/v.mp4"),
+            title="今天聊聊高考作文",
+            metadata={},
+        )
+        s = DownloadStage(downloader=fake_dl)
+        ctx = s.run(self._dl_ctx())
+        self.assertIsNone(ctx.prompt_theme)
+
+    def test_run_manual_prompt_theme_overrides_title(self):
+        """settings.prompt_theme 手动值优先, 标题不命中也生效。"""
+        settings = _fake_settings(Path("/tmp"))
+        settings.prompt_theme = "fengshen"
+        fake_dl = mock.MagicMock(name="StaticDownloader")
+        fake_dl.download.return_value = DownloadResult(
+            source=_url_fake_source(),
+            video_path=Path("/tmp/v.mp4"),
+            title="今天聊聊高考作文",
+            metadata={},
+        )
+        s = DownloadStage(downloader=fake_dl)
+        ctx = s.run(self._dl_ctx(settings))
+        self.assertEqual(ctx.prompt_theme, "fengshen")
+
+    def test_run_metadata_prompt_theme_is_local_path(self):
+        """本地视频路径(不走下载分支)也要有 theme 解析结论。"""
+        s = DownloadStage(downloader=None)
+        ctx = PipelineContext(settings=_fake_settings(Path("/tmp")), source_input="x")
+        ctx.source = SimpleNamespace(
+            kind="video", path=Path("/tmp/v.mp4"), display_name="哪吒闹海解说", url=""
+        )
+        ctx = s.run(ctx)
+        self.assertEqual(ctx.prompt_theme, "fengshen")
 
 
 # ---------------------------------------------------------------------------

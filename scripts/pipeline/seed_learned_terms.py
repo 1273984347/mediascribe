@@ -532,6 +532,40 @@ PROMPT_TERMS_BY_THEME: dict[str, list[str]] = {
     ],
 }
 
+# 题材内 contextual 替换 (U2, 2026-12-06): 错误写法是**真实词/真实人名**
+# 的专名变体 — 全局替换有误伤风险, 仅当题材命中时替换(prompt_only 防
+# 错 + 题材内替换兜底, 两级机制)。
+CONTEXTUAL_TERMS: dict[str, list[tuple[str, str]]] = {
+    "fengshen": [
+        # "李根"是常见真实人名, 全局替换会误伤; 封神题材内必然指李艮
+        ("李根", "李艮"),
+    ],
+}
+
+# 西游记题材 (U5, 2026-12-06): 六神磊磊"采访唐僧/采访孙悟空"系列
+PROMPT_TERMS_BY_THEME["xiyou"] = [
+    "孙悟空",
+    "唐僧",
+    "猪八戒",
+    "沙僧",
+    "白龙马",
+    "金箍棒",
+    "筋斗云",
+    "花果山",
+    "水帘洞",
+    "五行山",
+    "菩提祖师",
+    "如来佛祖",
+    "观音菩萨",
+    "玉皇大帝",
+    "二郎神",
+    "太上老君",
+    "紧箍咒",
+    "白骨精",
+    "西天取经",
+    "九九八十一难",
+]
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -594,9 +628,30 @@ def main() -> int:
                 existing.theme = theme
                 existing.confirmed = True
 
+    # U2: contextual 条目 — 非 prompt_only + theme, 仅题材命中时替换
+    contextual_added = 0
+    for theme, pairs in CONTEXTUAL_TERMS.items():
+        for wrong, right in pairs:
+            key = db._key(wrong, right)
+            existing = db.terms.get(key)
+            if existing is None:
+                db.terms[key] = Correction(
+                    wrong=wrong,
+                    right=right,
+                    count=1,
+                    confirmed=True,
+                    theme=theme,
+                )
+                contextual_added += 1
+            else:
+                existing.theme = theme
+                existing.prompt_only = False
+                existing.confirmed = True
+
     _save_db(db)
     print(
-        f"已灌入 {added} 条新术语 + {prompt_added} 条题材专名(prompt_only),"
+        f"已灌入 {added} 条新术语 + {prompt_added} 条题材专名(prompt_only)"
+        f" + {contextual_added} 条题材内替换(contextual),"
         f" 确认 {confirmed} 条已有术语 -> {store}"
     )
 

@@ -353,6 +353,7 @@ def post_process_transcript(
     *,
     merge_env: bool = True,
     merge_learned: bool = True,
+    theme: Optional[str] = None,
 ) -> str:
     """转录后术语校正。
 
@@ -372,6 +373,10 @@ def post_process_transcript(
     merge_learned
         如果为 True,从 :func:`mediascribe.learn.get_learned_terms`
         加载自动学习的术语并合并。
+    theme
+        U2 (2026-12-06): 当前转录题材(标题自动命中或 --prompt-theme)。
+        带 theme 的 contextual 条目仅在题材命中时替换 — 错误写法是
+        真实词的专名(李根→李艮)不再有全局误伤风险。
 
     Returns
     -------
@@ -384,7 +389,7 @@ def post_process_transcript(
         try:
             from .learn import get_learned_terms
 
-            terms.update(get_learned_terms())
+            terms.update(get_learned_terms(theme=theme))
         except Exception:
             pass  # 学习模块不可用时不阻塞
 

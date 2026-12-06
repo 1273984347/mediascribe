@@ -72,6 +72,58 @@ def test_prompt_only_injected_only_with_matching_theme(tmp_path):
     assert "马原" in get_prompt_terms(path=store, theme="kaoyan")
 
 
+# ---------------------------------------------------------------------------
+# U2 (2026-12-06): 题材内 contextual 替换 — 非 prompt_only 条目带 theme
+# 时, 仅在题材命中时替换(解决「李根→李艮」类错误写法是真实人名、
+# 不能全局替换的专名兜底); themeless 条目保持全局替换。
+# ---------------------------------------------------------------------------
+
+
+def test_contextual_entry_replaces_only_with_matching_theme(tmp_path):
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    global_term = Correction(wrong="马元", right="马原", count=1, confirmed=True)
+    db.terms[db._key("马元", "马原")] = global_term
+    contextual = Correction(wrong="李根", right="李艮", count=1, confirmed=True, theme="fengshen")
+    db.terms[db._key("李根", "李艮")] = contextual
+    _save_db(db, store)
+
+    # 题材命中 → 全局条目 + contextual 条目都生效
+    assert get_learned_terms(path=store, theme="fengshen") == {"马元": "马原", "李根": "李艮"}
+    # 题材不命中 → 只有全局条目生效(contextual 条目绝不误伤其他题材)
+    assert get_learned_terms(path=store) == {"马元": "马原"}
+    assert get_learned_terms(path=store, theme="kaoyan") == {"马元": "马原"}
+
+
+def test_post_process_theme_filters_contextual_terms(tmp_path, monkeypatch):
+    """post_process_transcript 按 theme 过滤 contextual 条目。"""
+    from mediascribe import post_process as pp_module
+
+    monkeypatch.setattr(
+        learn_module,
+        "get_learned_terms",
+        lambda path=None, theme=None: {"李根": "李艮"} if theme == "fengshen" else {},
+    )
+    text = "巡海夜叉李根来了"
+    assert pp_module.post_process_transcript(text, merge_env=False, theme="fengshen") == (
+        "巡海夜叉李艮来了"
+    )
+    assert pp_module.post_process_transcript(text, merge_env=False) == text
+
+
+def test_seed_contextual_terms_wellformed():
+    mod = _load_seed_module()
+    contextual = getattr(mod, "CONTEXTUAL_TERMS", None)
+    assert contextual, "seed 脚本应定义 CONTEXTUAL_TERMS"
+    for theme, pairs in contextual.items():
+        assert theme in THEME_KEYWORDS, f"未知题材: {theme}"
+        assert pairs, f"题材 {theme} contextual 词表为空"
+        for wrong, right in pairs:
+            assert wrong and right and wrong != right, f"非法对: {(wrong, right)}"
+    # 本次拍板: 李根→李艮 必须以 contextual 形态入库(而非全局)
+    assert ("李根", "李艮") in contextual.get("fengshen", [])
+
+
 def test_old_json_without_new_fields_loads(tmp_path):
     store = tmp_path / "terms.json"
     store.write_text(
@@ -113,10 +165,28 @@ def test_audit_ignores_prompt_only_entries(tmp_path):
 
 
 def test_theme_keywords_include_fengshen():
-    # 题材关键字表是后续标题自动检测的地基; fengshen 是第一个题材
+    # 题材关键字表是自动检测的地基; fengshen 是第一个题材
     assert "fengshen" in THEME_KEYWORDS
     kw = THEME_KEYWORDS["fengshen"]
     assert any("哪吒" in k or "封神" in k for k in kw)
+
+
+def test_detect_theme_from_title():
+    """U1: 标题自动选题材 — 命中返回题材名, 未命中返回 None。"""
+    detect_theme = learn_module.detect_theme
+    assert detect_theme("采访夜叉李艮：你这么丑，活该被哪吒打死") == "fengshen"
+    assert detect_theme("哪吒闹海里的敖丙", None) == "fengshen"
+    assert detect_theme(None, "https://www.douyin.com/video/123") is None
+    assert detect_theme("今天聊聊高考作文", "https://v.douyin.com/x/") is None
+    # 关键字应避免过宽单字: "敖"不能独立成键(敖德萨误命中)
+    assert "敖" not in THEME_KEYWORDS["fengshen"]
+
+
+def test_detect_theme_keywords_not_single_char():
+    # 每个题材的关键字均为多字词或强专名, 不会在日常标题里误命中
+    for theme, kws in THEME_KEYWORDS.items():
+        for k in kws:
+            assert len(k) >= 2, f"{theme} 关键字过宽: {k}"
 
 
 # ---------------------------------------------------------------------------
@@ -217,10 +287,69 @@ def test_seed_prompt_terms_by_theme_wellformed():
             seen.add(term)
 
 
-@pytest.mark.parametrize("theme", ["fengshen"])
-def test_seed_covers_fengshen_canonical_names(theme):
+@pytest.mark.parametrize("theme", ["fengshen", "xiyou"])
+def test_seed_covers_theme_canonical_names(theme):
     mod = _load_seed_module()
     terms = set(mod.PROMPT_TERMS_BY_THEME[theme])
-    # 本次实录踩过的专名必须覆盖
-    for name in ("李艮", "九湾河", "文殊广法天尊", "敖丙", "陈塘关"):
-        assert name in terms, f"fengshen 词表缺 {name}"
+    if theme == "fengshen":
+        required = ("李艮", "九湾河", "文殊广法天尊", "敖丙", "陈塘关")
+    else:  # xiyou (U5)
+        required = ("孙悟空", "唐僧", "金箍棒", "花果山", "西天取经")
+    for name in required:
+        assert name in terms, f"{theme} 词表缺 {name}"
+
+
+# ---------------------------------------------------------------------------
+# U4 (2026-12-06): 题材词显式队首 — theme 命中时 prompt_only 专名优先于
+# recency(题材是当前转录的最强信号), 合并上限 40 不变。
+# ---------------------------------------------------------------------------
+
+
+def test_prompt_terms_themed_first_then_recency(tmp_path):
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    # 插入序: 旧普通词 → 题材词 → 最新普通词 (recency 反转后最新普通词居首)
+    db.terms[db._key("旧错", "旧词")] = Correction(
+        wrong="旧错", right="旧词", count=1, confirmed=True
+    )
+    db.terms[db._key("", "李艮")] = Correction(
+        wrong="", right="李艮", count=1, confirmed=True, prompt_only=True, theme="fengshen"
+    )
+    db.terms[db._key("新错", "新词")] = Correction(
+        wrong="新错", right="新词", count=1, confirmed=True
+    )
+    _save_db(db, store)
+
+    themed_prompt = get_prompt_terms(path=store, theme="fengshen")
+    pos_ligen = themed_prompt.index("李艮")
+    pos_new = themed_prompt.index("新词")
+    pos_old = themed_prompt.index("旧词")
+    # 题材词居首, 其余按 recency
+    assert pos_ligen < pos_new < pos_old
+
+    # 无题材: 题材词不出现, 纯 recency
+    plain = get_prompt_terms(path=store)
+    assert "李艮" not in plain
+    assert plain.index("新词") < plain.index("旧词")
+
+
+def test_prompt_terms_cap_combined_at_40(tmp_path):
+    store = tmp_path / "terms.json"
+    db = LearnedTermsDB()
+    for i in range(35):
+        db.terms[db._key(f"错{i:02d}", f"词{i:02d}")] = Correction(
+            wrong=f"错{i:02d}", right=f"词{i:02d}", count=1, confirmed=True
+        )
+    for name in ("李艮", "敖丙", "九湾河", "陈塘关", "李靖", "太乙真人", "文殊广法天尊"):
+        db.terms[db._key("", name)] = Correction(
+            wrong="", right=name, count=1, confirmed=True, prompt_only=True, theme="fengshen"
+        )
+    _save_db(db, store)
+    prompt = get_prompt_terms(path=store, theme="fengshen")
+    body = prompt.split("：", 1)[1]
+    rights = [t for t in body.split("、") if t]
+    assert len(rights) == 40  # 合并上限不变
+    # 题材词全部在前 7 位(队首), 普通词按 recency 填满剩余
+    assert rights[:7] == ["文殊广法天尊", "李靖", "陈塘关", "九湾河", "敖丙", "李艮"][:7][
+        ::-1
+    ] or set(rights[:7]) == {"文殊广法天尊", "李靖", "陈塘关", "九湾河", "敖丙", "李艮", "太乙真人"}

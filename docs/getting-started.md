@@ -122,11 +122,20 @@ Useful flags (see `python -m mediascribe transcribe --help` for the full list):
 `--prompt-theme` (themed term prompt): injects theme-tagged proper nouns from
 the learned-terms library into the Whisper initial prompt to prevent
 misrecognition (e.g. `fengshen` seeds 李艮/九湾河/文殊广法天尊 for
-Nezha/Fengshen content). The `--cross-check` transcript automatically reuses
-the same theme, so the two passes never diverge on prompt content. The theme
+Nezha/Fengshen content). The theme is **auto-detected from the video title**
+after download (`哪吒`/`封神`/`龙宫`… keywords → `fengshen`; `孙悟空`/`唐僧`/
+`西游`… → `xiyou`) and recorded in the metadata JSON; the `--cross-check`
+transcript reuses the same theme so the two passes never diverge on prompt
+content. `--prompt-theme` remains as a manual override. Theme-tagged entries
+are prompt-only and never auto-replace text; theme-tagged *contextual*
+replacements (e.g. 李根→李艮) apply only while the theme matches. The theme
 catalog lives in `scripts/pipeline/seed_learned_terms.py`
-(`PROMPT_TERMS_BY_THEME`); theme-tagged entries are prompt-only and never
-auto-replace text.
+(`PROMPT_TERMS_BY_THEME` / `CONTEXTUAL_TERMS`).
+
+`learn edit --conservative --pending-out review.md`: feed a proofread
+transcript back into the term library with a conservative gate — only
+candidates whose corrected form matches the known vocabulary are auto-accepted;
+everything else lands in a human-review markdown list instead of the library.
 
 What you get:
 

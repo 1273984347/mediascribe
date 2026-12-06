@@ -1697,6 +1697,14 @@ Environment variables:
         "en": "learned {total} terms ({active} active, {pending} pending)",
         "zh": "已学习 {total} 条术语 ({active} 条生效, {pending} 条待确认)",
     }
+    LEARN_TRIAGED_RESULT = {
+        "en": "conservative gate: {accepted} auto-accepted (right in known vocabulary), {pending} pending manual review",
+        "zh": "保守闸: 自动收录 {accepted} 条(right 命中已知词表), {pending} 条待人工裁决",
+    }
+    LEARN_PENDING_WRITTEN = {
+        "en": "pending review list written to: {path}",
+        "zh": "待审清单已写入: {path}",
+    }
     LEARN_SAVED_PAIR = {
         "en": 'saved: "{wrong}" → "{right}"',
         "zh": '已保存: "{wrong}" → "{right}"',

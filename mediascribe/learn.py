@@ -56,6 +56,9 @@ __all__ = [
     "compare",
     "learn",
     "learn_from_edit",
+    "learn_from_edit_triaged",
+    "write_pending_review_md",
+    "EditLearnReport",
     "get_learned_terms",
     "get_prompt_terms",
     "confirm_term",
@@ -74,11 +77,31 @@ __all__ = [
 AUTO_CONFIRM_THRESHOLD = 2
 
 # 题材关键字表 (O7, 2026-12-06): prompt_only 术语按题材分组注入。
-# key = 题材名(--prompt-theme 取值), value = 命中关键字(供后续标题
-# 自动检测用; 当前最小实现为 CLI 显式选择)。新增题材时在此登记。
+# key = 题材名(--prompt-theme 取值), value = 命中关键字。
+# U1 (2026-12-06): detect_theme 用它做**标题自动检测** — 关键字必须
+# 是多字词或强专名(单字过宽会在日常标题误命中, 如「敖」→敖德萨),
+# test_detect_theme_keywords_not_single_char 钉死该约束。
+# 新增题材时在此登记。
 THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "fengshen": ("哪吒", "封神", "龙宫", "夜叉", "李靖", "陈塘", "敖", "太乙"),
+    "fengshen": ("哪吒", "封神", "龙宫", "夜叉", "李靖", "陈塘", "敖丙", "敖广", "太乙"),
+    "xiyou": ("孙悟空", "唐僧", "西游", "取经", "猪八戒", "花果山", "金箍棒", "白骨精"),
 }
+
+
+def detect_theme(*texts: Optional[str]) -> Optional[str]:
+    """按 :data:`THEME_KEYWORDS` 在标题/输入文本中探测题材。
+
+    U1 (2026-12-06): 下载完成后对视频标题跑一次, 命中题材则把该题材
+    的 prompt_only 专名自动注入 initial_prompt — 用户不再需要手动
+    ``--prompt-theme``。任一文本包含任一关键字即返回该题材(多题材
+    命中时取关键字表声明序的第一个); 全部未命中返回 None。
+    """
+    for theme, keywords in THEME_KEYWORDS.items():
+        for kw in keywords:
+            for text in texts:
+                if text and kw in text:
+                    return theme
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -177,9 +200,19 @@ class LearnedTermsDB:
             return True
         return False
 
-    def get_active_terms(self) -> dict[str, str]:
-        """获取应生效的术语映射 (已确认 + 达到阈值)。"""
-        return {c.wrong: c.right for c in self.terms.values() if c.should_apply()}
+    def get_active_terms(self, theme: Optional[str] = None) -> dict[str, str]:
+        """获取应生效的术语映射 (已确认 + 达到阈值)。
+
+        U2 (2026-12-06): 非 ``prompt_only`` 条目带 ``theme`` 时为
+        **contextual 条目** — 仅当请求题材与之匹配时生效(「李根→李艮」
+        类错误写法是真实人名的专名, 全局替换有误伤风险, 题材内替换
+        兜底); themeless 条目保持全局生效。
+        """
+        return {
+            c.wrong: c.right
+            for c in self.terms.values()
+            if c.should_apply() and (not c.theme or c.theme == theme)
+        }
 
     def get_unconfirmed(self) -> list[Correction]:
         """获取待确认的校正列表。"""
@@ -363,6 +396,10 @@ def learn_from_edit(
     自动提取 ASR 错误映射。这比 :func:`compare` 更实用,
     因为用户只会改真正错的地方,噪音更低。
 
+    .. note::
+       U3 (2026-12-06) 起审校工作流推荐 :func:`learn_from_edit_triaged`
+       — 保守闸版, 未知正确词不自动入库。
+
     Parameters
     ----------
     original
@@ -385,6 +422,99 @@ def learn_from_edit(
 
     _save_db(db, path)
     return db
+
+
+@dataclass
+class EditLearnReport:
+    """:func:`learn_from_edit_triaged` 的分流结果。"""
+
+    accepted: list[tuple[str, str, str]]  # (wrong, right, context) 已入库
+    pending: list[tuple[str, str, str]]  # right 未知, 待人工裁决
+
+
+def _right_is_known(right: str, known_rights: set[str]) -> bool:
+    """候选 right 是否命中库内已知正确词。
+
+    命中规则: 全等, 或与任一已知词互为子串 — ``_iter_correction_pairs``
+    的中文 n-gram 分词会把同一处修正拆成重叠复合对(实测「马原」修正
+    产出「马原原是」「马原是原是必」), 全等判断会漏掉这些同源候选。
+    """
+    if right in known_rights:
+        return True
+    return any(r in right or right in r for r in known_rights)
+
+
+def learn_from_edit_triaged(
+    original: str,
+    corrected: str,
+    *,
+    source: str = "",
+    path: Optional[Path] = None,
+) -> tuple[LearnedTermsDB, EditLearnReport]:
+    """保守闸版编辑学习 (U3, 2026-12-06)。
+
+    与 :func:`learn_from_edit` 的差异: 候选对只有 ``right`` 命中库内
+    词表(已知正确词 — 含 prompt_only 题材专名; 子串级命中, 见
+    :func:`_right_is_known`)时才自动入库; 其余进 ``pending``,
+    **不写库** — 由人工拍板后走 ``learn save`` 或改 seed。
+    防「语境级修正被语义脑补入库」(10-08 实锤: 退有度/不会礼贤下士
+    被过度修正)。
+
+    题材专名是天然的保守闸锚点: 审校里把「李根」改成「李艮」,
+    而「李艮」已在 fengshen 词表 → 自动收; 把「退有度」改成
+    语境级修正, right 不在库内 → 待审。
+    """
+    db = _load_db(path)
+    known_rights = {c.right for c in db.terms.values()}
+    accepted: list[tuple[str, str, str]] = []
+    pending: list[tuple[str, str, str]] = []
+    for wrong, right, context in _iter_correction_pairs(corrected, original):
+        entry = (wrong, right, context)
+        if _right_is_known(right, known_rights):
+            db.add(wrong, right, context=context, source=source)
+            accepted.append(entry)
+        else:
+            pending.append(entry)
+    _save_db(db, path)
+    return db, EditLearnReport(accepted=accepted, pending=pending)
+
+
+def write_pending_review_md(
+    pending: Sequence[tuple[str, str, str]],
+    out_path: Path,
+    *,
+    source: str = "",
+) -> Path:
+    """把待审候选写成按对聚合的 markdown 清单 (U3)。
+
+    同一 (wrong, right) 多次出现合并为一行, 上下文示例保留首条并
+    标注重复次数; 人工裁决后逐条 ``learn save --wrong --right`` 入库,
+    或直接改 seed 脚本。
+    """
+    grouped: dict[tuple[str, str], list[str]] = {}
+    for wrong, right, context in pending:
+        grouped.setdefault((wrong, right), []).append(context)
+    lines = [
+        "# 术语回填待审清单",
+        "",
+        f"- 来源: {source or '(未标注)'}",
+        f"- 候选: {len(pending)} 处, 聚合 {len(grouped)} 对",
+        "",
+        "> 保守闸未自动收录这些候选(right 不在库内已知词表中)。",
+        "> 人工核定后: `python -m mediascribe learn save --wrong <错> --right <对>`,",
+        "> 或改 scripts/pipeline/seed_learned_terms.py; 确认放弃则忽略本清单。",
+        "",
+        "| 错误写法 | 正确写法 | 次数 | 上下文示例 |",
+        "|---|---|---|---|",
+    ]
+    for (wrong, right), contexts in grouped.items():
+        ctx = contexts[0].replace("|", "\\|")[:40]
+        times = f"×{len(contexts)}" if len(contexts) > 1 else ""
+        lines.append(f"| {wrong} | {right} | {times} | {ctx} |")
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out_path
 
 
 def learn(
@@ -421,14 +551,17 @@ def learn(
     return db
 
 
-def get_learned_terms(path: Optional[Path] = None) -> dict[str, str]:
+def get_learned_terms(path: Optional[Path] = None, theme: Optional[str] = None) -> dict[str, str]:
     """获取应生效的术语映射 (已确认 + 达到阈值)。
+
+    ``theme`` (U2, 2026-12-06): 带 theme 的 contextual 条目仅当题材
+    命中时纳入 — 见 :meth:`LearnedTermsDB.get_active_terms`。
 
     Returns
     -------
     ``{wrong: right}`` 字典,可直接用于 ``str.replace``。
     """
-    return _load_db(path).get_active_terms()
+    return _load_db(path).get_active_terms(theme=theme)
 
 
 def get_prompt_terms(path: Optional[Path] = None, theme: Optional[str] = None) -> str:
@@ -440,6 +573,12 @@ def get_prompt_terms(path: Optional[Path] = None, theme: Optional[str] = None) -
     O7 (2026-12-06): ``prompt_only`` 条目(题材专名)仅当 ``theme`` 与
     其 ``theme`` 字段匹配时注入 — 题材不匹配时不占注入名额; 普通
     替换条目不受 ``theme`` 过滤(既有行为不变)。
+
+    U4 (2026-12-06): theme 命中时**题材专名显式队首**(组内仍按
+    recency), 普通词按 recency 填满剩余名额, 合并上限 40 不变 —
+    题材是当前转录的最强信号, 不应被新近入库的普通词挤到队尾
+    (seed 插入序靠后时 reversed 会偶然把题材词排前, 但此后任何
+    learn 入库都会插队, 必须显式分区)。
 
     注入优先级 (2026-10-02 批四): **最近入库/回填的优先** — terms dict
     保持插入序, 直接倒序取, 上限 40 条 (Whisper prompt ~224 tokens
@@ -457,15 +596,28 @@ def get_prompt_terms(path: Optional[Path] = None, theme: Optional[str] = None) -
     ]
     if not entries:
         return ""
-    rights: list[str] = []
+    themed: list[str] = []
+    regular: list[str] = []
     seen: set[str] = set()
-    for c in reversed(entries):
+
+    def _push(c: "Correction") -> None:
         right = c.right
         if right and right not in seen:
             seen.add(right)
-            rights.append(right)
-        if len(rights) >= 40:
-            break
+            regular.append(right)
+
+    # U4: 题材专名组(倒序 recency)显式队首
+    if theme:
+        for c in reversed(entries):
+            if c.prompt_only and c.theme == theme and c.right and c.right not in seen:
+                seen.add(c.right)
+                themed.append(c.right)
+    for c in reversed(entries):
+        if not (c.prompt_only and c.theme == theme):
+            _push(c)
+    rights = (themed + regular)[:40]
+    if not rights:
+        return ""
     return "视频中可能涉及以下专有名词：" + "、".join(rights)
 
 

@@ -230,3 +230,36 @@ def test_json_report_untruncated_beyond_max_divergences():
         # md 仍按上限截断并指向 json
         md = report_path.read_text(encoding="utf-8")
         assert "实词分歧略" in md and ".crosscheck.json" in md
+
+
+def test_run_cross_check_reuses_theme_from_result_metadata(monkeypatch):
+    """U1 (2026-12-06): 对照稿 prompt 题材优先取主稿 metadata 落盘值
+    (同源), metadata 缺失时回退 settings 手动值。"""
+    captured = {}
+
+    def fake_get_prompt_terms(path=None, theme=None):
+        captured["theme"] = theme
+        return ""
+
+    monkeypatch.setattr(
+        __import__("sys").modules["mediascribe.learn"], "get_prompt_terms", fake_get_prompt_terms
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        result = _make_result(tmp, "主稿文本")
+        result.metadata = {"model": "large-v3", "prompt_theme": "fengshen"}
+        pipeline = mock.MagicMock()
+        pipeline.settings = SimpleNamespace(model="large-v3", engine="faster-whisper")
+        pipeline._create_transcriber.return_value = _StubTranscriber("对照文本")
+
+        run_cross_check(pipeline, result, "small")
+        assert captured["theme"] == "fengshen"
+
+        # metadata 无题材 → 回退 settings
+        result2 = _make_result(tmp, "主稿文本")
+        result2.metadata = {"model": "large-v3"}
+        pipeline.settings = SimpleNamespace(
+            model="large-v3", engine="faster-whisper", prompt_theme="kaoyan"
+        )
+        pipeline._create_transcriber.return_value = _StubTranscriber("对照文本")
+        run_cross_check(pipeline, result2, "small")
+        assert captured["theme"] == "kaoyan"

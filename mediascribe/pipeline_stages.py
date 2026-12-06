@@ -234,6 +234,10 @@ class PipelineContext:
     metadata_path: Optional[Path] = None
     metadata: Optional[Dict[str, Any]] = None
     result: Optional[TranscriptResult] = None
+    # U1 (2026-12-06): DownloadStage 按标题自动命中(或 settings 手动指定)
+    # 的题材; TranscribeStage 据此注入题材专名, metadata 落盘供
+    # cross_check 同源复用。None = 无题材。
+    prompt_theme: Optional[str] = None
 
     # 控制
     cancel_event: Optional[threading.Event] = field(default=None)
@@ -407,6 +411,7 @@ class DownloadStage(Stage):
         if ctx.source.kind == "video" and ctx.source.path is not None:
             ctx.video_path = ctx.source.path
             ctx.base_name = ctx.source.display_name
+            self._apply_prompt_theme(ctx, title=ctx.source.display_name)
             return ctx
 
         cache = _get_download_cache(ctx.settings)
@@ -423,6 +428,7 @@ class DownloadStage(Stage):
                 )
                 ctx.video_path = cached
                 ctx.base_name = ctx.source.display_name
+                self._apply_prompt_theme(ctx, title=ctx.source.display_name)
                 return ctx
 
         downloader = self._resolve_downloader(ctx.source)
@@ -446,7 +452,32 @@ class DownloadStage(Stage):
         ctx.downloaded = downloaded
         ctx.video_path = downloaded.video_path
         ctx.base_name = downloaded.title or ctx.source.display_name
+        self._apply_prompt_theme(ctx, title=downloaded.title)
         return ctx
+
+    @staticmethod
+    def _apply_prompt_theme(ctx: PipelineContext, *, title: Optional[str]) -> None:
+        """U1 (2026-12-06): 解析题材 — settings.prompt_theme 手动值优先,
+        否则按视频标题自动命中 :func:`mediascribe.learn.detect_theme`。
+
+        结果写入 ``ctx.prompt_theme``(TranscribeStage 注入题材专名、
+        metadata 落盘供 cross_check 同源复用)。任何失败不阻塞下载。
+        """
+        try:
+            from .learn import detect_theme
+
+            theme = getattr(ctx.settings, "prompt_theme", None) or detect_theme(
+                title, ctx.source_input
+            )
+            if theme:
+                ctx.prompt_theme = theme
+                logger.info(
+                    "术语 prompt 题材: %s%s",
+                    theme,
+                    "(手动)" if getattr(ctx.settings, "prompt_theme", None) else "(按标题自动命中)",
+                )
+        except Exception:  # noqa: BLE001 — 题材解析绝不阻塞下载
+            logger.debug("prompt theme detection failed", exc_info=True)
 
     def _resolve_downloader(self, source: SourceRef) -> Downloader:
         if self._static_downloader is not None:
@@ -560,12 +591,10 @@ class TranscribeStage(Stage):
         lang = ctx.language or ctx.settings.language
 
         # 自动拼接领域 Prompt (用户未指定时); _auto_prompt 会把
-        # settings.prompt_theme(O7 题材化注入)透传给术语 prompt。
+        # DownloadStage 解析的题材(U1, ctx.prompt_theme)透传给术语 prompt。
         prompt = ctx.prompt
         if not prompt:
             prompt = self._auto_prompt(ctx)
-        if not ctx.prompt and getattr(ctx.settings, "prompt_theme", None):
-            logger.info("术语 prompt 题材: %s", ctx.settings.prompt_theme)
         effective_prompt = simplified_initial_prompt(prompt, lang)
 
         # ---- GPU 显存预算闸门(P0-1,2026-11-20 评审修复) ----
@@ -689,8 +718,9 @@ class TranscribeStage(Stage):
     @staticmethod
     def _auto_prompt(ctx: PipelineContext) -> str | None:
         """Context-aware automatic prompt: resolves the term-injection
-        theme from settings (O7)."""
-        theme = getattr(ctx.settings, "prompt_theme", None)
+        theme (U1) — DownloadStage 已解析的 ctx.prompt_theme 优先
+        (含标题自动命中), settings.prompt_theme 手动值为兜底."""
+        theme = getattr(ctx, "prompt_theme", None) or getattr(ctx.settings, "prompt_theme", None)
         return TranscribeStage.auto_prompt_for_source(ctx.source, theme=theme)
 
     @staticmethod
@@ -847,8 +877,8 @@ class AssembleStage(Stage):
 
         返回 ``(text, halluc_removed, repeated_pairs, llm_status, llm_model)``。
         """
-        # v3.2.0b: 自动后处理 (术语校正,含学习术语)
-        text = self._post_process(text)
+        # v3.2.0b: 自动后处理 (术语校正,含学习术语; U2 题材 contextual)
+        text = self._post_process(text, ctx)
 
         # v3.4.2: 幻觉重复收敛 (ASR 解码循环 >=3 连相同句收敛为 1)
         text, halluc_removed, repeated_pairs = self._collapse_repeats(text)
@@ -924,6 +954,9 @@ class AssembleStage(Stage):
             "download_metadata": ctx.downloaded.metadata if ctx.downloaded else None,
             "language": transcription.get("language"),
             "speaker_diarization": transcription.get("speaker_diarization", False),
+            # U1 (2026-12-06): 解析后的题材落盘 — cross_check 读同一值
+            # 拼对照稿 prompt, 保证主稿/对照稿题材同源(不产生伪分歧)
+            "prompt_theme": ctx.prompt_theme,
             "llm_post_process": {
                 "status": llm_status,
                 "model": llm_model,
@@ -955,12 +988,13 @@ class AssembleStage(Stage):
         return ctx.engine_name or "unknown"
 
     @staticmethod
-    def _post_process(text: str) -> str:
-        """自动术语校正 (含学习术语)。"""
+    def _post_process(text: str, ctx: PipelineContext) -> str:
+        """自动术语校正 (含学习术语; U2: 题材内 contextual 条目按
+        DownloadStage 解析的题材生效)。"""
         try:
             from .post_process import post_process_transcript
 
-            return post_process_transcript(text)
+            return post_process_transcript(text, theme=ctx.prompt_theme)
         except Exception:
             return text
 

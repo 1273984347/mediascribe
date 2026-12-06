@@ -1031,6 +1031,21 @@ def _run_learn(argv: List[str]) -> int:
     edit = sub.add_parser("edit", help="从用户编辑前后文本中学习 (推荐)")
     edit.add_argument("--original", "-o", required=True, help="ASR 原始转录文本")
     edit.add_argument("--corrected", "-c", required=True, help="用户校对后的文本")
+    edit.add_argument(
+        "--conservative",
+        action="store_true",
+        help=(
+            "U3 保守闸: 仅 right 命中库内已知词表(含题材专名)的候选自动入库,"
+            "其余写入待审清单(--pending-out), 人工拍板后再收 — 防语境级"
+            "修正被语义脑补入库(10-08 复盘教训)。审校工作流推荐开启。"
+        ),
+    )
+    edit.add_argument(
+        "--pending-out",
+        type=Path,
+        default=None,
+        help="待审候选清单输出路径(markdown; 与 --conservative 同用)",
+    )
 
     # learn save
     save = sub.add_parser("save", help="手动保存术语映射")
@@ -1094,6 +1109,21 @@ def _run_learn(argv: List[str]) -> int:
         return 0
 
     if args.action == "edit":
+        if getattr(args, "conservative", False):
+            from .learn import learn_from_edit_triaged, write_pending_review_md
+
+            db, report = learn_from_edit_triaged(args.original, args.corrected)
+            print(
+                t(
+                    "LEARN_TRIAGED_RESULT",
+                    accepted=len(report.accepted),
+                    pending=len(report.pending),
+                )
+            )
+            if report.pending and getattr(args, "pending_out", None):
+                out = write_pending_review_md(report.pending, args.pending_out, source="learn-edit")
+                print(t("LEARN_PENDING_WRITTEN", path=out))
+            return 0
         db = learn_from_edit(args.original, args.corrected)
         stats = db.stats()
         if stats["total"] == 0:

@@ -288,11 +288,17 @@ def run_cross_check(pipeline: Any, result: Any, model: str) -> Optional[Path]:
     settings.model = model
     transcriber = pipeline._create_transcriber(settings, model=model)
     print(t("XC_RUNNING", engine=transcriber.name))
+    # U1 (2026-12-06): 主稿 metadata 落盘了解析后的题材, 对照稿优先复用
+    # 同一值(同源); metadata 缺失(旧稿件)时回退 settings 手动值。
+    result_metadata = getattr(result, "metadata", None) or {}
+    cross_theme = result_metadata.get("prompt_theme") or getattr(
+        getattr(pipeline, "settings", None), "prompt_theme", None
+    )
     transcription = transcriber.transcribe(
         Path(audio_path),
         prompt=_build_prompt(
             getattr(result.source, "kind", None),
-            theme=getattr(getattr(pipeline, "settings", None), "prompt_theme", None),
+            theme=cross_theme,
         ),
         progress=True,
         language=getattr(result, "language", None),
