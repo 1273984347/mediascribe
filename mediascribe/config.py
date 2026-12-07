@@ -121,6 +121,8 @@ class Settings:
         allow_model_download: bool = False,
         zh_simplify: Optional[bool] = None,
         prompt_theme: Optional[str] = None,
+        wait_resources: bool = False,
+        wait_timeout_s: int = 1800,
     ):
         # workspace 根目录：显式参数 > MEDIASCRIBE_WORKSPACE 环境变量 > 默认 ./output
         # （Docker 镜像 ENV MEDIASCRIBE_WORKSPACE=/workspace 指向挂载卷；web 层读取
@@ -228,6 +230,12 @@ class Settings:
             "MEDIASCRIBE_CLEANUP_MEDIA", ""
         ).lower() in ("1", "true", "yes", "on")
         self.allow_model_download = bool(allow_model_download)
+
+        # U1 (2026-12-08 黄袍怪场复盘): 启动前资源水位门控 — 可用 RAM 低于
+        # 模型档位地板(large-v3→6000MiB)时等待恢复而非直接熔断; CLI
+        # --wait-resources / --wait-timeout。等待进出场写 resource_notices。
+        self.wait_resources = bool(wait_resources)
+        self.wait_timeout_s = int(wait_timeout_s)
 
         # O7 (2026-12-06): 题材化 initial_prompt — 指定题材后, 术语库中
         # 该题材的 prompt_only 专名词条(如 fengshen 的 李艮/九湾河/

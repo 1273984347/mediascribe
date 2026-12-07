@@ -164,6 +164,26 @@ _common_transcribe_opts.add_argument(
     help=t("CLI_HELP_ALLOW_MODEL_DOWNLOAD"),
 )
 _common_transcribe_opts.add_argument(
+    "--wait-resources",
+    action="store_true",
+    default=argparse.SUPPRESS,
+    help=(
+        "启动前可用 RAM 低于当前模型的装载需求线时(如 large-v3 需 6000MiB),"
+        "等待内存恢复后再开始下载/装载, 而不是直接熔断退出。"
+        "适合与其他大型程序共用机器时后台排队"
+    ),
+)
+_common_transcribe_opts.add_argument(
+    "--wait-timeout",
+    type=int,
+    default=argparse.SUPPRESS,
+    metavar="SECONDS",
+    help=(
+        "--wait-resources 的等待上限(秒), 默认 1800; 超时后打印结构化建议"
+        "(关闭内存大户 / 降低模型档位)并退出"
+    ),
+)
+_common_transcribe_opts.add_argument(
     "--cache-dir",
     type=Path,
     default=argparse.SUPPRESS,
@@ -449,6 +469,10 @@ def _settings_from_args(args, file_cfg: dict) -> Settings:
         or bool(file_cfg.get("cleanup_media", False)),
         allow_model_download=bool(getattr(args, "allow_model_download", False))
         or bool(file_cfg.get("allow_model_download", False)),
+        # U1 (2026-12-08): --wait-resources / --wait-timeout — 纯 CLI 旗标
+        # (不入配置文件/环境变量, 资源等待是一次性运行决策)
+        wait_resources=bool(getattr(args, "wait_resources", False)),
+        wait_timeout_s=int(getattr(args, "wait_timeout", None) or 1800),
         zh_simplify=(
             False if bool(getattr(args, "no_zh_simplify", False)) else file_cfg.get("zh_simplify")
         ),

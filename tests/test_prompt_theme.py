@@ -513,7 +513,9 @@ def test_transcribe_stage_rejects_startup_when_ram_low(monkeypatch, tmp_path):
     from mediascribe.pipeline_stages import PipelineContext, TranscribeStage
     from mediascribe.runtime_guard import ResourcePressureError
 
-    monkeypatch.setattr(ps_mod, "check_startup_ram", lambda: 16)
+    # U1 (2026-12-08): stage 现按模型档位地板调 check_startup_ram(abort_mb=...),
+    # 桩签名须跟随真实函数演进(*a, **k)
+    monkeypatch.setattr(ps_mod, "check_startup_ram", lambda *a, **k: 16)
     settings = _settings_for(tmp_path)
     settings.prompt_theme = None
     ctx = PipelineContext(settings=settings, source_input="x")
@@ -531,7 +533,7 @@ def test_transcribe_stage_startup_check_passes_when_ram_ok(monkeypatch, tmp_path
     from mediascribe.pipeline_stages import PipelineContext, TranscribeStage
     from mediascribe.runtime_guard import ResourcePressureError
 
-    monkeypatch.setattr(ps_mod, "check_startup_ram", lambda: None)
+    monkeypatch.setattr(ps_mod, "check_startup_ram", lambda *a, **k: None)
     settings = _settings_for(tmp_path)
     ctx = PipelineContext(settings=settings, source_input="x")
     ctx.audio_path = tmp_path / "a.wav"

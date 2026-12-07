@@ -43,6 +43,7 @@ v3.1.0 / v3.2.0a 的公共契约全部保持:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -74,7 +75,13 @@ from .models import (
     TranscriptResult,
     flag_low_confidence_segments,
 )
-from .runtime_guard import RAM_ABORT_MB, ResourcePressureError, RuntimeMonitor, check_startup_ram
+from .runtime_guard import (
+    ResourcePressureError,
+    RuntimeMonitor,
+    check_startup_ram,
+    model_ram_floor_mb,
+    wait_for_ram,
+)
 from .transcribers import Transcriber
 from .transcribers.base import SegmentCallback
 from .zh_normalize import simplified_initial_prompt
@@ -701,10 +708,53 @@ class TranscribeStage(Stage):
         # W2 (2026-12-06 复盘): ASR 启动前一次性 RAM 预检 — 唐僧场实录中
         # 守卫在 ASR 运行中才置位取消, 整轮加载+解码白算后在检查点被拒;
         # 启动前把拒绝提前到烧 GPU 之前 (fail-open: psutil 不可用不拦截)。
-        low_ram = check_startup_ram()
+        # U1 (2026-12-08 黄袍怪场复盘): 预检线从平的 RAM_ABORT_MB 升级为
+        # 按模型档位的装载峰值地板 (large-v3→6000MiB, 12-07 实证 3.5GB
+        # 基线必塌/8.5GB 一次成功); --wait-resources 时先等内存恢复再启动,
+        # 等待进出场写 resource_notices (落 metadata 可查)。
+        model_name = getattr(ctx.settings, "model", "") or "auto"
+        ram_floor = model_ram_floor_mb(model_name)
+        low_ram = check_startup_ram(abort_mb=ram_floor)
+        if low_ram is not None and getattr(ctx.settings, "wait_resources", False):
+            wait_timeout = float(getattr(ctx.settings, "wait_timeout_s", 1800) or 1800)
+            ctx.resource_notices.append(
+                t(
+                    "STAGE_STARTUP_RAM_WAITING",
+                    available=low_ram,
+                    floor=ram_floor,
+                    timeout=int(wait_timeout),
+                )
+            )
+            outcome = wait_for_ram(ram_floor, timeout_s=wait_timeout, cancel_event=ctx.cancel_event)
+            if outcome.cancelled:
+                ctx.raise_if_cancelled()
+                raise PipelineCancelled()
+            if not outcome.satisfied:
+                raise ResourcePressureError(
+                    t(
+                        "STAGE_STARTUP_RAM_WAIT_TIMEOUT",
+                        available=outcome.available_mb if outcome.available_mb is not None else 0,
+                        floor=ram_floor,
+                        model=model_name,
+                        timeout=int(wait_timeout),
+                    )
+                )
+            ctx.resource_notices.append(
+                t(
+                    "STAGE_STARTUP_RAM_WAIT_OK",
+                    available=outcome.available_mb if outcome.available_mb is not None else 0,
+                    floor=ram_floor,
+                )
+            )
+            low_ram = None
         if low_ram is not None:
             raise ResourcePressureError(
-                t("STAGE_STARTUP_RAM_LOW", available=low_ram, abort=RAM_ABORT_MB)
+                t(
+                    "STAGE_STARTUP_RAM_LOW",
+                    available=low_ram,
+                    abort=ram_floor,
+                    model=model_name,
+                )
             )
         ledger = get_vram_ledger()
         slot_mb = ledger.slot_for(self._transcriber, ctx.settings)
@@ -1413,6 +1463,65 @@ CLEANUP_REVIEW_HINT = (
 def print_cleanup_review_hint() -> None:
     """删除中间媒体前打印存疑复核提示(两个清理调用点共用)。"""
     print(CLEANUP_REVIEW_HINT)
+
+
+def sweep_orphan_media(
+    settings: Settings,
+    *,
+    min_age_s: float = 7200.0,
+    now: Optional[float] = None,
+) -> List[Path]:
+    """清扫托管媒体目录中无 metadata 引用的孤儿文件 (U2, 2026-12-08)。
+
+    黄袍怪场实录: 两次资源熔断各留一组同字节 wav+m4a, 与"成功运行须留到
+    审校完"的媒体混放, 清理时需逐个甄别。孤儿判据:
+
+    - 文件位于 ``settings.audio_dir`` / ``settings.downloads_dir`` (只动
+      托管目录, 用户自备文件永不触碰);
+    - 不被任何 ``metadata/*.json`` 的 ``audio_path`` / ``video_path`` 引用;
+    - mtime 距今 ≥ ``min_age_s`` (默认 2h) — metadata 在转录完成后才写,
+      年限窗保护并行在跑任务 (长视频下载→组装间隔可能超 30min)。
+
+    逐文件容错, 返回成功删除的路径。典型调用点: Pipeline.transcribe()
+    启动时顺带清扫。
+    """
+    referenced: set[str] = set()
+    if settings.metadata_dir.is_dir():
+        for meta_file in settings.metadata_dir.glob("*.json"):
+            try:
+                data = json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception:
+                continue  # 损坏/非 json 跳过, 不影响其余
+            if not isinstance(data, dict):
+                continue
+            for key in ("audio_path", "video_path"):
+                value = data.get(key)
+                if isinstance(value, str) and value:
+                    try:
+                        referenced.add(str(Path(value).resolve()))
+                    except Exception:
+                        continue
+
+    now_ts = time.time() if now is None else now
+    deleted: List[Path] = []
+    for directory in (settings.audio_dir, settings.downloads_dir):
+        if not directory.is_dir():
+            continue
+        for f in sorted(directory.iterdir()):
+            if not f.is_file():
+                continue
+            try:
+                if str(f.resolve()) in referenced:
+                    continue
+                if now_ts - f.stat().st_mtime < min_age_s:
+                    continue
+                size_mb = f.stat().st_size / 1048576
+                f.unlink()
+                deleted.append(f)
+                logger.info("孤儿媒体清扫: %s (%.1f MB, 无 metadata 引用)", f.name, size_mb)
+            except Exception as exc:
+                logger.warning("孤儿媒体清扫失败(忽略): %s: %r", f, exc)
+    return deleted
 
 
 def cleanup_after_success(

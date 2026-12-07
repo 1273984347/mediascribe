@@ -104,6 +104,28 @@ python -m mediascribe verify output/transcripts/<transcript>.md \
 There is no `transcribe --offline` flag. The offline path is pre-provisioned
 weights plus the default `--allow-model-download=False` behaviour.
 
+### Resource gating
+
+ASR refuses to start when free system RAM is below the estimated load floor
+for the selected model (roughly 2× the fp16 weights plus runtime overhead):
+`large*` → 6000 MiB, `medium` → 3000 MiB, `small`/`distil-*` → 1600 MiB,
+`base` → 900 MiB, `tiny` → 700 MiB. This fail-fast happens before any
+download or model load, so an under-provisioned run costs seconds, not
+minutes of wasted work.
+
+If you share the machine with memory-heavy apps, add `--wait-resources`:
+instead of refusing, the pipeline polls until free RAM reaches the floor
+(entering/leaving the wait is recorded in the transcript metadata's
+resource notices). `--wait-timeout SECONDS` (default 1800) bounds the wait;
+on timeout the error prints the current reading, the floor, and downgrade
+suggestions (close other apps, or retry with `-m medium`).
+
+```bash
+# Queue behind other work: start when ~6 GB of RAM is free (large-v3)
+python -m mediascribe transcribe "https://v.douyin.com/..." \
+  --model large-v3 --wait-resources --wait-timeout 3600
+```
+
 ## 3. Transcribe a single video
 
 ```bash

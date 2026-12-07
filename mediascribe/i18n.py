@@ -1883,9 +1883,28 @@ Environment variables:
     STAGE_STARTUP_RAM_LOW = {
         "en": (
             "not enough system RAM to start ASR: {available} MiB available < "
-            "abort line {abort} MiB — free memory or lower the model tier and retry"
+            "required {abort} MiB (estimated load floor for {model}) — free memory, "
+            "pass --wait-resources to wait, or lower the model tier and retry"
         ),
-        "zh": "系统可用内存不足，拒绝启动 ASR：{available} MiB < 熔断线 {abort} MiB——请释放内存或降低模型档位后重试",
+        "zh": "系统可用内存不足，拒绝启动 ASR：{available} MiB < 启动需求线 {abort} MiB"
+        "（{model} 装载预估）——请释放内存、加 --wait-resources 等待，或降低模型档位后重试",
+    }
+    STAGE_STARTUP_RAM_WAITING = {
+        "en": "RAM below ASR start floor: {available} MiB < {floor} MiB — waiting (timeout {timeout}s)",
+        "zh": "可用内存低于 ASR 启动需求线：{available} MiB < {floor} MiB——等待中（超时 {timeout}s）",
+    }
+    STAGE_STARTUP_RAM_WAIT_OK = {
+        "en": "RAM recovered: {available} MiB available >= floor {floor} MiB — starting ASR",
+        "zh": "内存已恢复：{available} MiB ≥ 启动需求线 {floor} MiB——开始 ASR",
+    }
+    STAGE_STARTUP_RAM_WAIT_TIMEOUT = {
+        "en": (
+            "RAM wait timed out after {timeout}s: {available} MiB available < "
+            "required {floor} MiB for {model} — close memory-heavy apps, or lower "
+            "the model tier (-m medium) and retry"
+        ),
+        "zh": "等待内存超时（{timeout}s）：{available} MiB < {model} 启动需求线 {floor} MiB"
+        "——请关闭占用内存的程序，或降低模型档位（-m medium）后重试",
     }
     XC_DONE = {
         "en": "🔍 cross-check done: {count} content divergence(s){note} -> {name}",

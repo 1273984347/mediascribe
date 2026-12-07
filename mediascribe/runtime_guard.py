@@ -50,6 +50,7 @@ import logging
 import os
 import platform
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -184,6 +185,100 @@ def check_startup_ram(abort_mb: int = RAM_ABORT_MB) -> Optional[int]:
     if available is not None and 0 < available < abort_mb:
         return available
     return None
+
+
+# ---------------------------------------------------------------------------
+# U1 (2026-12-08 黄袍怪场复盘): 按模型档位的启动 RAM 地板 + 等待循环
+# ---------------------------------------------------------------------------
+
+#: 启动 RAM 地板 (MiB) — 按模型权重 fp16 体积 ×2 装载搬运 + 运行时开销
+#: 预估的「开始装载前应持有的可用内存」。12-07 实证: 基线可用 ~3.5GB 时
+#: large-v3 装载即塌 (run1 114MiB / run2 55MiB 熔断), 8.5GB 一次成功
+#: (run3) → large 档取 6000。平的 RAM_ABORT_MB (512) 只配做解码期守卫线,
+#: 启动预检用平线会放行必死局。
+MODEL_RAM_FLOORS: dict[str, int] = {
+    "tiny": 700,
+    "base": 900,
+    "small": 1600,
+    "medium": 3000,
+    "large": 6000,
+    "large-v1": 6000,
+    "large-v2": 6000,
+    "large-v3": 6000,
+}
+
+
+def model_ram_floor_mb(model: str) -> int:
+    """按模型档位返回启动前应持有的可用 RAM (MiB)。
+
+    未知模型回退 :data:`RAM_ABORT_MB` (平线, 与历史行为一致——不猜测)。
+    匹配规则: 精确名优先, 再按档位前缀 (large/medium/small/distil→small
+    档/base/tiny) — ``large-v3`` ``medium.en`` ``distil-small.en`` 等变体
+    归入同档。
+    """
+    name = (model or "").strip().lower()
+    if name in MODEL_RAM_FLOORS:
+        return MODEL_RAM_FLOORS[name]
+    for prefix, floor in (
+        ("large", 6000),
+        ("medium", 3000),
+        ("small", 1600),
+        ("distil", 1600),
+        ("base", 900),
+        ("tiny", 700),
+    ):
+        if name.startswith(prefix):
+            return floor
+    return RAM_ABORT_MB
+
+
+@dataclass(frozen=True)
+class RamWaitOutcome:
+    """:func:`wait_for_ram` 的结果 — satisfied/cancelled 互斥。"""
+
+    satisfied: bool
+    available_mb: Optional[int] = None
+    cancelled: bool = False
+
+
+def wait_for_ram(
+    floor_mb: int,
+    *,
+    timeout_s: float = 1800.0,
+    poll_s: float = 5.0,
+    probe: Optional[Callable[[], Optional[int]]] = None,
+    sleep: Optional[Callable[[float], None]] = None,
+    cancel_event: Any = None,
+) -> RamWaitOutcome:
+    """等待可用 RAM 升到 ``floor_mb`` 以上 (--wait-resources, U1)。
+
+    首探即达标不 sleep; ``probe`` 每轮调用 (默认 :func:`ram_available_mb`,
+    None=fail-open 继续等); ``cancel_event.is_set()`` 立即返回 cancelled
+    (batch 取消协作)。超时返回 unsatisfied + 最后一次读数。
+    """
+    probe_fn = probe or ram_available_mb
+    sleep_fn = sleep or time.sleep
+
+    def _read() -> Optional[int]:
+        try:
+            return probe_fn()
+        except Exception:
+            return None
+
+    available = _read()
+    if available is not None and available >= floor_mb:
+        return RamWaitOutcome(satisfied=True, available_mb=available)
+
+    waited = 0.0
+    while waited < timeout_s:
+        if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
+            return RamWaitOutcome(satisfied=False, available_mb=available, cancelled=True)
+        sleep_fn(poll_s)
+        waited += poll_s
+        available = _read()
+        if available is not None and available >= floor_mb:
+            return RamWaitOutcome(satisfied=True, available_mb=available)
+    return RamWaitOutcome(satisfied=False, available_mb=available)
 
 
 # ---------------------------------------------------------------------------

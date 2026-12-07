@@ -38,7 +38,9 @@ from .pipeline_stages import (
     _atomic_write_text,
     _smart_pick_downloader,
     cleanup_after_success,
+    cleanup_intermediate_media,
     default_chain,
+    sweep_orphan_media,
 )
 from .runtime_guard import plan as plan_resources
 from .transcribers import (
@@ -269,6 +271,39 @@ def _print_transcript_done(transcript_path: Path, metadata_path: Path) -> None:
     print(t("PIPE_DONE"))
     print(t("PIPE_TRANSCRIPT", path=transcript_path))
     print(t("PIPE_METADATA", path=metadata_path))
+
+
+def cleanup_failed_run_media(settings: Settings, ctx: PipelineContext) -> List[Path]:
+    """失败/取消且无转录产物时, 即弃本次运行的中间媒体 (U2, 2026-12-08)。
+
+    黄袍怪场实录: 两次资源熔断各留一组同字节 wav+m4a, 与"成功运行须留到
+    审校完"的媒体混放, 清理阶段要按字节数+时长逐个甄别。失败运行没有
+    可审校的产物, 媒体留着只会变孤儿。安全边界:
+
+    - ``ctx.result is not None`` (交付链已走到组装) 时不动 — 成功路径的
+      媒体按既有纪律处置 (``--cleanup-media`` / 一体任务留档);
+    - 复用 :func:`pipeline_stages.cleanup_intermediate_media` 的托管目录
+      约束, 只删 ``audio_dir`` / ``downloads_dir`` 内的文件;
+    - best-effort: 单文件失败只警告, 绝不吞掉原始异常。
+
+    Returns
+    -------
+    成功删除的路径列表。
+    """
+    if ctx.result is not None:
+        return []
+    try:
+        deleted = cleanup_intermediate_media(settings, ctx.audio_path, ctx.video_path)
+    except Exception as exc:
+        logger.warning("失败运行媒体清理(忽略): %r", exc)
+        return []
+    if deleted:
+        logger.info(
+            "失败运行清理中间媒体 %d 个: %s",
+            len(deleted),
+            [p.name for p in deleted],
+        )
+    return deleted
 
 
 def _build_wechat_text_markdown(base_name: str, text: str, meta: dict) -> str:
@@ -664,7 +699,21 @@ class Pipeline:
         )
         if resume_audio_path is not None and audio_path_cb is not None:
             audio_path_cb(resume_audio_path)
-        result = self._run_stage_chain(ctx).result
+        # U2 (2026-12-08 黄袍怪场复盘): 启动时顺带清扫托管媒体目录的
+        # 无主孤儿(两次熔断各留一组同字节 wav+m4a, 与"成功留档"混放)。
+        # 2h 年限窗保护并行在跑任务; best-effort 不影响主流程。
+        try:
+            sweep_orphan_media(self.settings)
+        except Exception as exc:
+            logger.warning("孤儿媒体清扫(忽略): %r", exc)
+        try:
+            result = self._run_stage_chain(ctx).result
+        except Exception:
+            # U2: 失败/取消且无转录产物时即弃本次中间媒体 — 失败运行没有
+            # 可审校的产物, 媒体留着只会变孤儿; 成功路径按既有纪律处置
+            # (--cleanup-media / 一体任务留档)不受影响。
+            cleanup_failed_run_media(self.settings, ctx)
+            raise
         if result is None:
             # AssembleStage 必然写入 result; 走到这里说明 stage 被旁路, 静默返回
             # None 会把 None 解引用炸到调用方更深处, 不如在此显式失败。
