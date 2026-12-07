@@ -41,6 +41,7 @@
 - 💾 **Opt-in download cache** — persistent cross-run download caching is off by default; `MEDIASCRIBE_CACHE_DIR` sets the download/chunk cache root
 - 📊 **`profile` CLI** (v3.2.0a) — `python -m mediascribe profile <run.jsonl>` to Markdown / JSON
 - 🧠 **ASR 自动学习** (v3.2.0b) — `python -m mediascribe learn` 从用户校对累积术语库,越用越准
+- 🧩 **内容匹配术语注入** (v3.4.0a) — 题材词表（西游/封神/金庸系等）按标题关键字 + 首转打分双阈值门控进入 ASR prompt（150 字符预算钳制,宁空勿塞）;wrong→right 替换对分"全局安全 / 题材内"两级,另有四门语音纠错兜底
 - 📡 **Six-stage WebSocket progress** (v3.4.0) — preflight / model prepare / download / extract audio / transcribe / assemble; stage-level, not measured intra-stage percentages
 
 ### 🚀 Quick Start

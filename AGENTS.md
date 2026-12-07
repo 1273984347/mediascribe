@@ -27,6 +27,10 @@ mediascribe/          # 唯一产品包（安装名 mediascribe）
 ├── platform_compat.py# 跨平台助手（ffmpeg 探测 / safe_filename / 路径规范化）
 ├── batch_*.py        # 批量归档编排（batch_cli / batch_config / batch_cache）
 ├── agent_output.py   # --json 输出 schema（mediascribe.agent-output/v1）
+├── learn.py          # 术语库/题材词表引擎：SAFE/contextual 两级替换、题材 prompt
+│                     #   门控注入（L1 标题 + L2 首转打分双阈值 + 150 字符预算钳制 +
+│                     #   裁决层宁空勿塞）、四门语音纠错（phonetic_correct.py）；
+│                     #   词表数据在 scripts/pipeline/seed_learned_terms.py
 └── ...
 
 tests/               # 单测（pytest）
@@ -166,6 +170,7 @@ python -m mediascribe archive --user "<作者主页URL>" -n 20   # 批量归档
 | 加一个 ASR 引擎 | `mediascribe/transcribers/` + `factory.py` + `config.py::_VALID_ENGINES` | `tests/test_engine_consistency.py` |
 | 改 Web UI | `mediascribe/web/` 按职责落点：路由 `route_*.py`、请求校验 `validation.py` + `models.py`、装配 `assembly.py`、页面 `static/` | `tests/test_web_app*.py` |
 | 改批处理编排 | `mediascribe/batch_cli.py` + `batch_config.py` | `tests/test_review_fixes.py` |
+| 改术语库/题材词表（替换对、题材专名、题材关键字） | `scripts/pipeline/seed_learned_terms.py`（数据）+ `mediascribe/learn.py`（引擎：门控/预算/纠错）；改完重灌 `python scripts/pipeline/seed_learned_terms.py --force` | `tests/test_learn.py tests/test_terms_audit.py tests/test_prompt_theme.py tests/test_phonetic_correct.py` |
 | 改 CLI 输出 | `mediascribe/agent_output.py`（**schema 升版需谨慎**） | `tests/test_agent_output.py` |
 | 改文档站 | `docs/` + `mkdocs.yml` 的 nav | `mkdocs build --strict` |
 | 改 CI 的 ffmpeg 安装 | `.github/actions/setup-ffmpeg/action.yml`（复合动作，test.yml 三个 job + release.yml 共用；**不要在 workflow 里再抄一份**） | `python -m pytest tests/test_workflow_hygiene.py` |

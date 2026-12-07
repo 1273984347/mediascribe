@@ -45,6 +45,13 @@ precedence:
 
 ### Added
 
+- Xiyou arc backfill from the 2026-12-07 huangpaoguai (奎木狼/黄袍怪) episode
+  review: +15 SAFE pairs (order-sensitive: the compound 三卿四玉→三清四御 must
+  precede the substring pair 四玉→四御 in sequential replace), +11 theme
+  prompt nouns (奎木狼/黄袍怪/二十八宿/三清四御/九曜/王灵官/四渎龙神/
+  五岳四渎/亢金龙/毕月乌/碗子山波月洞), +4 xiyou contextual pairs whose wrong
+  forms are real words (八级/石都/丸子山/寻山), and theme keywords
+  黄袍怪/奎木狼 so title-only hits resolve.
 - Two-level vocabulary selection with gated retrieval (2026-12-07): L1 title
   keyword matching (existing) narrows work-level catalogs; when L1 misses,
   a lightweight small-model first pass scores every catalog by fuzzy noun
@@ -175,6 +182,11 @@ precedence:
 
 ### Fixed
 
+- Contextual (theme-scoped wrong→right) entries no longer leak into prompt
+  assembly (2026-12-08): `should_apply()` is theme-unaware, so theme-scoped
+  replacement pairs entered `get_prompt_terms` for every theme and spent
+  budget with wrong-theme bias. Contextual entries are replacement-only;
+  prompt-only terms stay theme-gated (regression-tested; commit 65473cb).
 - Benchmark shell scripts now derive repository paths from their location
   instead of hard-coding a developer-specific absolute path.
 - Golden corpus hashes are now line-ending stable, and unit tests no longer

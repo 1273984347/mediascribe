@@ -18,6 +18,25 @@ summary; for the full per-commit history see GitHub.
 
 ## Recent highlights
 
+### Unreleased (3.4.0a1) — content-matched term injection + four-gate phonetic corrector
+
+* **Theme-gated prompt injection**: per-theme term catalogs
+  (fengshen / xiyou / shendiao / 射雕→鹿鼎 work-level catalogs) enter the ASR
+  `initial_prompt` only when title keywords (L1) and/or a small-model
+  first-pass fuzzy score (L2, dual threshold) match; independent
+  adjudication defaults to **no injection** on ties (宁空勿塞); a 150-char
+  budget clamp (hard cap 180) with highest-priority terms at the string tail
+  survives faster-whisper's silent ~223-token prompt truncation.
+* **Two replacement tiers**: `SAFE_TERMS` (wrong form is never a real word)
+  replace globally; `CONTEXTUAL_TERMS` (wrong form is a real word/toponym,
+  e.g. 郭福→郭芙) replace only within a matched theme. Theme-scoped pairs do
+  **not** enter the prompt.
+* **Four-gate phonetic corrector** (`mediascribe/phonetic_correct.py`):
+  same pinyin key + small edit distance + length ≥ 4 + correct-form
+  fixed-point, single scan, no chaining; audited via `metadata.phonetic_fixes`.
+* See the repo-root `CHANGELOG.md` (`[Unreleased]`) for the full per-batch
+  history (2026-12-06 → 12-08).
+
 ### v3.0.0 — Plugin system + long-video chunking + OTel
 
 * **Plugins**: third-party `Downloader` / `Transcriber` /
