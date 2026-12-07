@@ -11,6 +11,7 @@ from mediascribe.learn import (
     Correction,
     LearnedTermsDB,
     _load_db,
+    _save_db,
     clear_learned_terms,
     compare,
     confirm_term,
@@ -256,6 +257,36 @@ class TestPromptTerms:
         prompt = get_prompt_terms(path=store)
         # 2026-12-07 预算管理: recency 高优先(最新批次)排术语串末尾
         assert prompt.index("老对词") < prompt.index("新对词")
+
+    def test_contextual_terms_do_not_leak_into_prompt(self, tmp_path: Path):
+        # 2026-12-07 黄袍怪场回填时实锤: should_apply() 不感知题材, contextual
+        # 条目(U2 题材内替换)漏进所有题材的 prompt 注入——"巡山/八极"挤占
+        # 其他题材预算且可能反向注入错误偏置。contextual 只走 post_process
+        # 替换, 不进 prompt; prompt_only 仍按题材门控注入。
+        store = tmp_path / "learned_terms.json"
+        db = _load_db(store)
+        c = db.add("寻山", "巡山")  # xiyou contextual(题材内替换)
+        c.theme = "xiyou"
+        c.confirmed = True
+        p = db.add("李根", "李艮")  # fengshen prompt_only 题材专名
+        p.theme = "fengshen"
+        p.prompt_only = True
+        p.confirmed = True
+        g = db.add("错词甲", "对词甲")  # 全局 SAFE 词(themeless)
+        g.confirmed = True
+        _save_db(db, store)
+
+        no_theme = get_prompt_terms(path=store)
+        assert "巡山" not in no_theme  # contextual 不进无题材 prompt
+        assert "对词甲" in no_theme  # 全局词正常注入
+
+        fengshen = get_prompt_terms(path=store, theme="fengshen")
+        assert "巡山" not in fengshen  # xiyou contextual 不漏进其他题材
+        assert "李艮" in fengshen  # prompt_only 题材词正常注入
+
+        xiyou = get_prompt_terms(path=store, theme="xiyou")
+        assert "巡山" not in xiyou  # 命中题材也不进 prompt(只走替换)
+        assert "对词甲" in xiyou
 
     def test_has_does_not_duplicate(self, tmp_path: Path):
         # seed 幂等 upsert 依赖: has() 判重, 确认已有条目时 count 不膨胀

@@ -89,7 +89,20 @@ AUTO_CONFIRM_THRESHOLD = 2
 # 新增题材时在此登记。
 THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
     "fengshen": ("哪吒", "封神", "龙宫", "夜叉", "李靖", "陈塘", "敖丙", "敖广", "太乙"),
-    "xiyou": ("孙悟空", "唐僧", "西游", "取经", "猪八戒", "花果山", "金箍棒", "白骨精"),
+    # 2026-12-07 黄袍怪场: 奎木狼/黄袍怪 均为西游弧独占专名, 标题只带
+    # 角色名不带"西游"字样时也能命中题材
+    "xiyou": (
+        "孙悟空",
+        "唐僧",
+        "西游",
+        "取经",
+        "猪八戒",
+        "花果山",
+        "金箍棒",
+        "白骨精",
+        "黄袍怪",
+        "奎木狼",
+    ),
     # shendiao (2026-12-06 郭芙场): 金庸《神雕侠侣》题材——该场实录无题材
     # 注入时 专名误识 30+ 处（郭福/福妹/耶律奇/风陵渡/襄儿/镇关西），实证
     # 词表防错空间
@@ -930,9 +943,15 @@ def get_prompt_terms(
     entries = [
         c
         for c in db.terms.values()
-        if c.should_apply()
-        or (c.prompt_only and bool(c.theme) and c.theme in theme_list)
-        or (bool(vocab_list) and c.right in vocab_list)
+        if (
+            # 2026-12-07 黄袍怪场实锤: contextual 条目(theme 内替换, U2)不得
+            # 进 prompt — should_apply() 不感知题材, 不挡住会把「巡山/八极」
+            # 注入所有题材并挤占预算(反向错误偏置)。contextual 只走
+            # post_process 替换; prompt_only 由下方题材组门控注入。
+            (c.should_apply() and not c.theme)
+            or (c.prompt_only and bool(c.theme) and c.theme in theme_list)
+            or (bool(vocab_list) and c.right in vocab_list)
+        )
     ]
     if not entries:
         return ""
