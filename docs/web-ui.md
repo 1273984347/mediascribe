@@ -357,7 +357,7 @@ choices are protected.
 
 ```bash
 python -m mediascribe.web.app --host 127.0.0.1 --port 8000 --reload
-python -m mediascribe.web.app --workspace "D:/MediaScribe/web-workspace"
+python -m mediascribe.web.app --workspace ./web-workspace
 ```
 
 ## Production notes
