@@ -289,6 +289,31 @@ class TestPromptTerms:
         assert "巡山" not in xiyou  # 命中题材也不进 prompt(只走替换)
         assert "对词甲" in xiyou
 
+    def test_multi_theme_rotation_unequal_queues(self, tmp_path: Path):
+        # 2026-12-08 U4 轮转实锤: 题材队列耗尽后剩空 deque, `is not None`
+        # 判断挡不住 → popleft() IndexError。任意两题材 prompt 词条数不等
+        # 即崩(如 xiyou 基础表 + baoxiang 弧表, 短队列耗尽的下一轮崩)。
+        store = tmp_path / "learned_terms.json"
+        db = _load_db(store)
+        for i in range(3):
+            c = db.add(f"甲错词{i}", f"甲对词{i}")
+            c.theme = "ta"
+            c.prompt_only = True
+            c.confirmed = True
+        c = db.add("乙错词", "乙对词")
+        c.theme = "tb"
+        c.prompt_only = True
+        c.confirmed = True
+        g = db.add("错词乙", "对词乙")
+        g.confirmed = True  # 全局词
+        _save_db(db, store)
+
+        prompt = get_prompt_terms(path=store, themes=["ta", "tb"])  # 不应抛 IndexError
+        assert "乙对词" in prompt
+        assert "对词乙" in prompt
+        for i in range(3):
+            assert f"甲对词{i}" in prompt
+
     def test_has_does_not_duplicate(self, tmp_path: Path):
         # seed 幂等 upsert 依赖: has() 判重, 确认已有条目时 count 不膨胀
         store = tmp_path / "learned_terms.json"

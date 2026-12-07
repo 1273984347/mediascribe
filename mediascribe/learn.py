@@ -1008,7 +1008,7 @@ def get_prompt_terms(
         while any(queues.values()):
             for t in theme_list:
                 queue = queues.get(t)
-                if queue is not None:
+                if queue:  # 耗尽的题材队列剩空 deque, falsy — 跳过
                     _push(queue.popleft())  # 组内 recency 尾词先出
     for c in reversed(entries):
         if c.prompt_only and bool(c.theme):
