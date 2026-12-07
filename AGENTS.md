@@ -136,6 +136,11 @@ python -m mediascribe archive --user "<作者主页URL>" -n 20   # 批量归档
    - 任何含本机用户名/绝对路径的内容（`C:\Users\<user>\...`、`file:///d:/...`）——
      文档里写路径用相对路径或占位符。
 
+   **自动检测（2026-12-08 起）**：本条规则由
+   `scripts/gates/repo_hygiene_gate.py` 自动执行——pre-push 门禁第一步 +
+   CI lint job 各挂一道；tracked 文件出现本机特征/私有内容/密钥形态直接
+   红灯（占位符 `<user>` 与 tests fixture 白名单不误伤）。
+
    **内部报告的落盘点（2026-11-03 起）**：审查/执行/复盘类报告一律写到
    `output/reports/`（已被 `output/*` 忽略规则覆盖，本地留档可随时回查）。
    **没有落盘的报告等于没做** —— 10-31 交互审查因未落盘，两天后连做过什么都

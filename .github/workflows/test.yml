@@ -82,6 +82,11 @@ jobs:
         run: ruff check . --output-format=github
       - name: ruff format (check only)
         run: ruff format --check --diff .
+      - name: repo hygiene (no machine-specific content)
+        # 2026-12-08: 公开仓库纯净度 — tracked 文件不得含本机特征/
+        # 私有内容/密钥形态; 与本地 pre-push 门禁双保险, 覆盖从其他
+        # 环境推送的情况。纯文本扫描, 无第三方依赖。
+        run: python scripts/gates/repo_hygiene_gate.py
       - name: mypy (blocking since 2026-10-03)
         # dev extra 自带 mypy(pinned >=1.15,<3)。2026-10-03 全量类型错误
         # 清零后设为 PR 阻断门禁, 防止类型债回流。

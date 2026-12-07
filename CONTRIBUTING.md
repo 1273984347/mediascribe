@@ -34,7 +34,7 @@ Enhancement suggestions are tracked as GitHub issues. When creating an enhanceme
 2. **Install dev dependencies**: `pip install -r requirements-dev.txt`
 3. **Make your changes** with clear commit messages
 4. **Add tests** for new features
-5. **Ensure tests pass**: `python scripts/run_tests.py` (pytest with CI-same selection; `python scripts/gates/pre_push_gate.py` runs lint + tests together)
+5. **Ensure tests pass**: `python scripts/run_tests.py` (pytest with CI-same selection; `python scripts/gates/pre_push_gate.py` runs repo hygiene + lint + tests together)
 6. **Update documentation** if needed
 7. **Submit a pull request**
 
@@ -131,7 +131,7 @@ For security vulnerabilities, please follow [SECURITY.md](SECURITY.md) and use G
 2. **安装开发依赖**：`pip install -r requirements-dev.txt`
 3. **进行修改**，提交信息要清晰
 4. **添加测试**
-5. **确保测试通过**：`python scripts/run_tests.py`（pytest，与 CI 同参数；`python scripts/gates/pre_push_gate.py` 可 lint+测试一把跑）
+5. **确保测试通过**：`python scripts/run_tests.py`（pytest，与 CI 同参数；`python scripts/gates/pre_push_gate.py` 可纯净度+lint+测试一把跑）
 6. **更新文档**（如需要）
 7. **提交 Pull Request**
 

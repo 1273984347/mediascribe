@@ -102,7 +102,8 @@
 
 | 脚本 | 用途 |
 |---|---|
-| `gates/pre_push_gate.py` | pre-push 门禁（2026-10-03）：ruff + CI 同参快速测试，任何失败非零退出。`python scripts/gates/pre_push_gate.py`；亦可用 `just push` / `make push` 一键过门禁后推送 |
+| `gates/pre_push_gate.py` | pre-push 门禁（2026-10-03）：纯净度检测 + ruff + CI 同参快速测试，任何失败非零退出。`python scripts/gates/pre_push_gate.py`；亦可用 `just push` / `make push` 一键过门禁后推送 |
+| `gates/repo_hygiene_gate.py` | 公开仓库纯净度检测（2026-12-08）：tracked 文件不得含本机特征/私有内容/密钥形态，守住「全新克隆即用」。pre-push 门禁第一步 + CI lint job 各挂一道；`python scripts/gates/repo_hygiene_gate.py` 可单独跑 |
 
 ---
 

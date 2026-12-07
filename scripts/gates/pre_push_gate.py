@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Pre-push 门禁 — 在 push 前本地复现 CI 的第一道关卡 (workflow-optimization O1)。
 
-跑两件事, 任何一件失败即非零退出:
+跑三件事, 任何一件失败即非零退出:
+  0. 公开仓库纯净度 (2026-12-08, scripts/gates/repo_hygiene_gate.py) —
+     tracked 文件不得含本机特征/私有内容/密钥形态, 守住「全新克隆即用」
+     (CI lint job 同挂, 双保险)
   1. ruff check .  +  ruff format --check .   (与 CI lint job 同参数)
   2. pytest 快速套件                           (与 CI unit job 同选择:
      -m "not integration and not network" --ignore=tests/test_e2e_real_urls.py)
 
 用法:
-    python scripts/gates/pre_push_gate.py            # 全部门禁
-    python scripts/gates/pre_push_gate.py --no-lint  # 只跑测试
-    python scripts/gates/pre_push_gate.py --no-test  # 只跑 lint
+    python scripts/gates/pre_push_gate.py               # 全部门禁
+    python scripts/gates/pre_push_gate.py --no-lint     # 只跑测试
+    python scripts/gates/pre_push_gate.py --no-test     # 只跑 lint
+    python scripts/gates/pre_push_gate.py --no-hygiene  # 跳过纯净度检测
 
 接入 git(二选一):
     just push                 # gate 通过后自动 git push
@@ -54,11 +58,18 @@ def _run(label: str, args: list[str]) -> bool:
 def main(argv: list[str]) -> int:
     do_lint = "--no-lint" not in argv
     do_test = "--no-test" not in argv
+    do_hygiene = "--no-hygiene" not in argv
     if not do_lint and not do_test:
         print("nothing to do: --no-lint and --no-test are mutually exclusive")
         return 2
 
     ok = True
+    if do_hygiene:
+        # 2026-12-08: 公开仓库纯净度 — 亚秒级, 放最前面最快反馈
+        ok &= _run(
+            "repo hygiene",
+            [sys.executable, str(ROOT / "scripts" / "gates" / "repo_hygiene_gate.py")],
+        )
     if do_lint:
         ok &= _run("ruff check", [sys.executable, "-m", "ruff", "check", "."])
         ok &= _run(
