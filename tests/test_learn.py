@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from mediascribe.learn import (
+    PROMPT_TERM_BUDGET_MAX_CHARS,
     Correction,
     LearnedTermsDB,
     _load_db,
@@ -300,9 +301,10 @@ class TestPromptTerms:
     def test_prompt_cap_at_40(self, tmp_path: Path):
         # v3.4.3: 上限 30→40(Whisper prompt ~224 tokens 安全内);
         # 2026-10-02 批四起按 recency 排序, cap 语义不变;
-        # 2026-12-07 预算管理: 默认预算 90 字符(≈90 token)成为更紧的实际
-        # 上限——45 对普通词(每对 6 字)按 recency 贪心填到预算即止,
-        # 高优先(最新 recency)保留在末尾
+        # 2026-12-07 预算管理: 默认预算成为更紧的实际上限——45 对普通词
+        # (每对 5 字)按 recency 贪心填到预算即止, 高优先(最新 recency)
+        # 保留在末尾;
+        # 2026-12-08 U4: 预算 90→150、硬顶 100→180 (弧词表分层注入)。
         store = tmp_path / "learned_terms.json"
         pairs = [(f"错词{i:03d}", f"对词{i:03d}") for i in range(45)]
         learn(pairs, path=store)
@@ -312,9 +314,10 @@ class TestPromptTerms:
         rights = body.split("、")
         assert len(rights) < 40  # 预算截断
         assert rights[-1] == "对词044"  # recency 最高的保留在末尾
-        # 放宽预算(300)仍被硬顶 100 钳制——16 条 ≈ 100 字符
+        # 放宽预算(300)被硬顶钳制——条数从常数推导: 首词 4 字符 + 每词 5 字符
         wide = get_prompt_terms(path=store, budget_chars=300)
-        assert len(wide.replace("视频中可能涉及以下专有名词：", "").split("、")) == 16
+        expected = 1 + (PROMPT_TERM_BUDGET_MAX_CHARS - len("对词000")) // (len("对词001") + 1)
+        assert len(wide.replace("视频中可能涉及以下专有名词：", "").split("、")) == expected
 
 
 # ---------------------------------------------------------------------------

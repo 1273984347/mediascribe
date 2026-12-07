@@ -294,7 +294,18 @@ def test_seed_prompt_terms_by_theme_wellformed():
 
 @pytest.mark.parametrize(
     "theme",
-    ["fengshen", "xiyou", "shendiao", "shediao", "yitian", "tianlong", "xiaoao", "luding"],
+    [
+        "fengshen",
+        "xiyou",
+        "antian",
+        "baoxiang",
+        "shendiao",
+        "shediao",
+        "yitian",
+        "tianlong",
+        "xiaoao",
+        "luding",
+    ],
 )
 def test_seed_covers_theme_canonical_names(theme):
     mod = _load_seed_module()
@@ -302,6 +313,8 @@ def test_seed_covers_theme_canonical_names(theme):
     required_by_theme = {
         "fengshen": ("李艮", "九湾河", "文殊广法天尊", "敖丙", "陈塘关"),
         "xiyou": ("孙悟空", "唐僧", "金箍棒", "花果山", "西天取经"),
+        "antian": ("安天大会", "王灵官", "三十六雷将", "三清四御", "九曜"),
+        "baoxiang": ("黄袍怪", "奎木狼", "碗子山波月洞", "宝象国"),
         "shendiao": ("郭芙", "芙妹", "耶律齐", "风陵渡口", "襄儿", "柯镇恶"),
         "shediao": ("郭靖", "黄蓉", "江南七怪", "九阴真经", "降龙十八掌"),
         "yitian": ("张无忌", "赵敏", "屠龙刀", "乾坤大挪移", "光明顶"),
@@ -400,12 +413,13 @@ def test_prompt_terms_cap_combined_at_40(tmp_path):
             wrong="", right=name, count=1, confirmed=True, prompt_only=True, theme="fengshen"
         )
     _save_db(db, store)
-    # 预算放宽到 400 字符: 合并上限 40 仍生效
-    # 显式 400 字符预算被钳制到硬顶 100（术语段 ~100 token 上限）
+    # 预算放宽到 400 字符: 显式 400 被钳制到硬顶(PROMPT_TERM_BUDGET_MAX_CHARS,
+    # 2026-12-08 U4 起 180)。7 条题材词(共 22 字符+6 分隔) + 35 条普通词
+    # (3 字符+1 分隔) = 167 字符 ≤ 硬顶 → 42 条全数入选。
     prompt = get_prompt_terms(path=store, theme="fengshen", budget_chars=400)
     body = prompt.split("：", 1)[1]
     rights = [t for t in body.split("、") if t]
-    assert len(rights) < 42  # 硬顶截断
+    assert len(rights) == 42  # 硬顶内全数入选(题材 7 + 普通 35)
     # 低优先普通词在前, 高优先题材词在后（末尾 7 位）
     assert set(rights[-7:]) == {
         "文殊广法天尊",
@@ -900,3 +914,81 @@ def test_auto_prompt_passes_vocab_nouns(monkeypatch):
     TranscribeStage._auto_prompt(ctx)
     assert captured["themes"] == ["shendiao"]
     assert captured["vocab_nouns"] == ["郭芙", "芙妹"]
+
+
+# ---------------------------------------------------------------------------
+# U3/U4 (2026-12-08 黄袍怪场复盘): 西游弧词表 + 分层轮转注入
+# ---------------------------------------------------------------------------
+
+
+def test_xiyou_arc_theme_detection():
+    """弧关键字命中 → detect_themes 返回基础+弧多题材; 日常标题不误命中。"""
+    hits = learn_module.detect_themes("黄袍怪骂过玉帝？背后有内幕 #西游记")
+    assert {"xiyou", "baoxiang"} <= set(hits)
+    hits2 = learn_module.detect_themes("安天大会论功行赏 大闹天宫的真相")
+    assert "antian" in hits2
+    assert "baoxiang" not in set(learn_module.detect_themes("今天聊聊高考作文"))
+
+
+def _seed_arc_store(tmp_path: Path) -> Path:
+    store = tmp_path / "arc_terms.json"
+    db = LearnedTermsDB()
+    for theme in ("antian", "baoxiang"):
+        for term in _load_seed_module().PROMPT_TERMS_BY_THEME[theme]:
+            db.terms[db._key("", term)] = Correction(
+                wrong="", right=term, count=1, confirmed=True, prompt_only=True, theme=theme
+            )
+    _save_db(db, store)
+    return store
+
+
+def test_arc_theme_prompt_injection(tmp_path):
+    """弧命中 → 弧核心词(表尾高优)进注入串; 弧词不串门到别的弧。"""
+    store = _seed_arc_store(tmp_path)
+    prompt_a = get_prompt_terms(path=store, theme="antian")
+    assert "安天大会" in prompt_a and "王灵官" in prompt_a and "三十六雷将" in prompt_a
+    prompt_b = get_prompt_terms(path=store, theme="baoxiang")
+    assert "碗子山波月洞" in prompt_b and "奎木狼" in prompt_b
+    assert "黄袍怪" not in prompt_a  # baoxiang 专属词不进 antian
+    assert "安天大会" not in prompt_b
+
+
+def test_multi_theme_round_robin_interleaves(tmp_path):
+    """U4: 双题材命中时轮流取词 — 输出序列严格交替, 组内 recency 尾词先出。"""
+    store = tmp_path / "rr.json"
+    db = LearnedTermsDB()
+    for term in ("阿一", "阿二", "阿三"):
+        db.terms[db._key("", term)] = Correction(
+            wrong="", right=term, count=1, confirmed=True, prompt_only=True, theme="alpha"
+        )
+    for term in ("贝一", "贝二", "贝三"):
+        db.terms[db._key("", term)] = Correction(
+            wrong="", right=term, count=1, confirmed=True, prompt_only=True, theme="beta"
+        )
+    _save_db(db, store)
+    body = get_prompt_terms(path=store, themes=["alpha", "beta"], budget_chars=150).split("：", 1)[
+        1
+    ]
+    # 优先级(recency 尾词先出): 阿三,贝三,阿二,贝二,阿一,贝一
+    # → 输出串整体反转为 贝一,阿一,贝二,阿二,贝三,阿三
+    order = [t for t in body.split("、") if t]
+    assert order == ["贝一", "阿一", "贝二", "阿二", "贝三", "阿三"]
+
+
+def test_round_robin_prevents_starvation_small_budget(tmp_path):
+    """紧预算下轮转保证每个命中题材都有代表词(平铺会让先声明题材独吞)。"""
+    store = tmp_path / "rr_small.json"
+    db = LearnedTermsDB()
+    for term in ("阿一", "阿二", "阿三"):
+        db.terms[db._key("", term)] = Correction(
+            wrong="", right=term, count=1, confirmed=True, prompt_only=True, theme="alpha"
+        )
+    for term in ("贝一", "贝二", "贝三"):
+        db.terms[db._key("", term)] = Correction(
+            wrong="", right=term, count=1, confirmed=True, prompt_only=True, theme="beta"
+        )
+    _save_db(db, store)
+    body = get_prompt_terms(path=store, themes=["alpha", "beta"], budget_chars=8).split("：", 1)[1]
+    terms = set(body.split("、"))
+    assert {"阿三", "贝三"} <= terms  # 两题材各有代表
+    assert len(terms) <= 3  # 8 字符预算: 2+3+3

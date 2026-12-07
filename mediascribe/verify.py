@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .audio_utils import extract_audio
+from .homophone import build_index, suggest_homophones
 from .i18n import t
 from .inputs import parse_source, safe_stem
 from .pipeline_stages import _smart_pick_downloader
@@ -363,6 +364,7 @@ def build_verify_report(
     model: str,
     main_model: str,
     cross_model: Optional[str],
+    homophone_index: Optional[Dict[str, List[str]]] = None,
 ) -> str:
     """Render the .verify.md — per-divergence entries + third-sample
     approximate evidence.
@@ -370,6 +372,11 @@ def build_verify_report(
     O2 (2026-12-06 复盘): 分歧按裁决分组 — 第三采样**不支持**主稿的
     (第三读/同对照/未定位)是人工复核的最高价值集合, 以完整详情置顶;
     同主稿的收敛分歧折叠为单行紧凑清单, 不再逐条展开。
+
+    U5 (2026-12-08 黄袍怪场复盘): ``homophone_index`` (词表拼音索引,
+    :func:`mediascribe.homophone.build_index` 产物) 非空时, 待复核分歧
+    逐条附「同音候选(词表)」— 把手工同音重建机械化一半, 人工只做
+    最终核定。None = 词表不可用, 报告保持原样。
     """
     counts = _verdict_counts(evidences)
     total = len(evidences)
@@ -413,6 +420,18 @@ def build_verify_report(
                 lines.append(t("VERIFY_WINDOW_LINE", window=e.window))
             else:
                 lines.append(t("VERIFY_VERDICT_NO_ANCHOR", verdict=e.verdict))
+            # U5: 词表同音候选 — 主稿词/对照稿词任一同音即列(去重保序),
+            # 人工核定"高概率应为 XX"后一键采纳
+            if homophone_index:
+                suggestions: List[str] = []
+                for word in (e.main, e.cross):
+                    if not word:
+                        continue
+                    for cand in suggest_homophones(word, homophone_index):
+                        if cand not in suggestions:
+                            suggestions.append(cand)
+                if suggestions:
+                    lines.append(t("VERIFY_HOMOPHONE", terms="、".join(suggestions[:3])))
             lines.append("")
     if settled:
         lines.append(t("VERIFY_SECTION_SETTLED", count=len(settled)))
@@ -512,6 +531,21 @@ def run_verify(
 
     evidences = collect_evidence(divergences, segs)
     main_model = str(artifacts.metadata.get("model") or "unknown")
+    # U5: 词表同音候选索引 — 从 metadata 的命中题材取比对库;
+    # 无题材/词表不可用时 None, 报告保持原样 (fail-open)。
+    homophone_index: Optional[Dict[str, List[str]]] = None
+    meta_themes = artifacts.metadata.get("prompt_themes") or (
+        [artifacts.metadata["prompt_theme"]] if artifacts.metadata.get("prompt_theme") else []
+    )
+    if meta_themes:
+        try:
+            from .learn import catalog_terms_for_theme
+
+            catalog = catalog_terms_for_theme([str(x) for x in meta_themes])
+            if catalog:
+                homophone_index = build_index(catalog)
+        except Exception:
+            homophone_index = None
     report = build_verify_report(
         evidences,
         transcript_path=transcript_path,
@@ -521,6 +555,7 @@ def run_verify(
         model=model,
         main_model=main_model,
         cross_model=cross_model if divergences else None,
+        homophone_index=homophone_index,
     )
     report_path = transcript_path.with_suffix(".verify.md")
     report_path.write_text(report, encoding="utf-8")

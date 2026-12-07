@@ -103,6 +103,28 @@ THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
         "黄袍怪",
         "奎木狼",
     ),
+    # U3 (2026-12-08 黄袍怪场复盘): 西游按弧细分词表 — 与基础 xiyou 联合
+    # 注入 (L1 标题关键字 / L2 内容打分命中弧时, 弧词随题材组注入)。
+    # 关键字为各弧独占专名/事件名, 日常标题不误命中 (≥2 字规约同全表)。
+    "antian": (
+        "安天大会",
+        "大闹天宫",
+        "弼马温",
+        "齐天大圣",
+        "蟠桃会",
+        "蟠桃园",
+        "八卦炉",
+        "灵霄殿",
+        "兜率宫",
+    ),
+    "baoxiang": (
+        "黄袍怪",
+        "奎木狼",
+        "宝象国",
+        "百花羞",
+        "波月洞",
+        "碗子山",
+    ),
     # shendiao (2026-12-06 郭芙场): 金庸《神雕侠侣》题材——该场实录无题材
     # 注入时 专名误识 30+ 处（郭福/福妹/耶律奇/风陵渡/襄儿/镇关西），实证
     # 词表防错空间
@@ -132,9 +154,13 @@ THEME_KEYWORDS: dict[str, tuple[str, ...]] = {
 #: CJK 场景 1 字 1 token）。faster-whisper get_prompt 只保留**最后**~223
 #: token 且切割静默——术语按优先级贪心填充、超预算整词放弃，且**最高
 #: 优先词目排在术语串末尾**（近音频、抗截断）。
-PROMPT_TERM_BUDGET_CHARS = 90
-#: 硬顶——调用方传更大 budget 也被钳到该值（术语段 ~100 token 上限）
-PROMPT_TERM_BUDGET_MAX_CHARS = 100
+#: U4 (2026-12-08): 90→150 — 90 是 V3 弧词表前的保守值; prefix 14 字符
+#: + 150 术语段 ≈ 164 token, 仍在 223 token 截断线内。150 的实测 A/B
+#: 见 output/measure/budget-ab-20261208/ (黄袍怪集音频, 已知误识词计数)。
+PROMPT_TERM_BUDGET_CHARS = 150
+#: 硬顶——调用方传更大 budget 也被钳到该值（术语段 ~180 token 上限,
+#: 与 223 token 截断线留足余量）
+PROMPT_TERM_BUDGET_MAX_CHARS = 180
 
 
 def detect_themes(*texts: Optional[str]) -> list[str]:
@@ -968,16 +994,28 @@ def get_prompt_terms(
     for v in vocab_list:
         _push(v)  # 路径一: 内容证据词目
     if not vocab_list:
+        # U4 (2026-12-08 黄袍怪场复盘): 分层轮转 — 多题材命中(基础表+弧表)
+        # 时按题材轮流取词, 防止先声明的题材独吞预算把后位题材词挤光
+        # (平铺顺序下 90 字符会被基础表吃满, 弧词注入为零)。组内仍按
+        # recency 反转(尾词=高优先先出); 队列耗尽的题材自然退出轮转。
+        from collections import deque
+
+        queues: dict[str, deque[str]] = {}
         for t in theme_list:
-            for c in reversed(entries):
-                if c.prompt_only and c.theme == t:
-                    _push(c.right)  # U4: 题材组队首（组内 recency）
+            q = deque(c.right for c in reversed(entries) if c.prompt_only and c.theme == t)
+            if q:
+                queues[t] = q
+        while any(queues.values()):
+            for t in theme_list:
+                queue = queues.get(t)
+                if queue is not None:
+                    _push(queue.popleft())  # 组内 recency 尾词先出
     for c in reversed(entries):
         if c.prompt_only and bool(c.theme):
             if vocab_list:
                 continue  # 路径一: 无证据题材词目不注入（宁空勿塞）
             if c.theme in theme_list:
-                continue  # L1: 已按题材组入列
+                continue  # L1: 已按题材组轮转入列
         _push(c.right)  # 普通词 recency
 
     # 预算贪心: 按优先级整词填充, 超预算即止（高优先大词占满, 后序让位——
@@ -996,6 +1034,41 @@ def get_prompt_terms(
     # 输出反转: 最高优先词目排术语串**末尾**（近音频, 抗 224-token 截断）
     rights = list(reversed(picked))
     return "视频中可能涉及以下专有名词：" + "、".join(rights)
+
+
+def catalog_terms_for_theme(
+    themes: Optional[Sequence[str]] = None,
+    path: Optional[Path] = None,
+) -> list[str]:
+    """审校同音候选比对库 (U5, 2026-12-08 黄袍怪场复盘)。
+
+    返回题材 prompt_only 词目(命中题材的) + 全局 SAFE 正字词 —
+    :func:`mediascribe.homophone.build_index` 的词表来源。verify 报告
+    对交叉分歧词做拼音比对, 同音即给「高概率应为 XX」候选。
+
+    Parameters
+    ----------
+    themes
+        命中题材列表(如 metadata 的 prompt_themes); None/空 → 仅 SAFE 词。
+    path
+        自定义术语库路径 (测试用)。
+    """
+    db = _load_db(path)
+    selected = {t for t in (themes or []) if t}
+    out: list[str] = []
+    seen: set[str] = set()
+    for c in db.terms.values():
+        if c.right in seen:
+            continue
+        if c.prompt_only:
+            # 题材专名: 仅命中题材纳入 (宁空勿塞, 与注入门控一致)
+            if c.theme and c.theme in selected:
+                out.append(c.right)
+                seen.add(c.right)
+        elif c.should_apply() and not c.theme:
+            out.append(c.right)
+            seen.add(c.right)
+    return out
 
 
 def confirm_term(wrong: str, right: str, path: Optional[Path] = None) -> bool:

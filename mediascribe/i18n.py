@@ -1267,6 +1267,10 @@ Environment variables:
         "en": "Third sample: 「{window}」",
         "zh": "第三采样: 「{window}」",
     }
+    VERIFY_HOMOPHONE = {
+        "en": "homophone candidates (term catalog): {terms}",
+        "zh": "同音候选（词表）: {terms}",
+    }
     VERIFY_VERDICT_NO_ANCHOR = {
         "en": "Verdict: **{verdict}** (no approximate anchor found in the third sample)",
         "zh": "判定: **{verdict}**（第三采样中未找到近似锚点）",
