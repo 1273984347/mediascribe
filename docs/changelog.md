@@ -34,6 +34,13 @@ summary; for the full per-commit history see GitHub.
 * **Four-gate phonetic corrector** (`mediascribe/phonetic_correct.py`):
   same pinyin key + small edit distance + length ≥ 4 + correct-form
   fixed-point, single scan, no chaining; audited via `metadata.phonetic_fixes`.
+* **Empty-terms prompt guard**: on a fresh install (no learned terms), auto
+  prompts degraded to a bare domain template that deterministically collapses
+  large-v3 into a hallucination loop on AIGC-voice audio (measured 6/6;
+  template + short guidance collapses too). With no term section the prompt
+  builder now omits the domain template entirely, and the engine falls back
+  to the neutral simplified-zh guidance — the same no-injection prompt
+  `verify` uses, validated on the same audio.
 * See the repo-root `CHANGELOG.md` (`[Unreleased]`) for the full per-batch
   history (2026-12-06 → 12-08).
 

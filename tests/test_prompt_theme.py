@@ -231,6 +231,38 @@ def test_auto_prompt_uses_settings_prompt_theme(monkeypatch):
     assert captured["themes"] == ["fengshen"]
 
 
+def test_auto_prompt_empty_terms_drops_template(monkeypatch):
+    """空词条库时不用领域模板（2026-12-08 郭芙集实证）。
+
+    裸 26 字符教育模板在该类 AIGC 音频上确定性塌缩「明镜与点点」幻觉
+    循环（6/6 实测），模板+短引导句同样塌缩；纯 zh 引导句正常且 CER
+    全场最优（0.0688）。词条缺席 → 返回 None，由引擎层
+    simplified_initial_prompt 填 SIMPLIFIED_ZH_PROMPT（=verify 无注入
+    路径，同音频实证存活）。
+    """
+
+    def fake_get_prompt_terms(path=None, theme=None, themes=None, vocab_nouns=None):
+        return ""
+
+    monkeypatch.setattr(learn_module, "get_prompt_terms", fake_get_prompt_terms)
+    source = SimpleNamespace(kind="douyin")
+    assert TranscribeStage.auto_prompt_for_source(source) is None
+
+
+def test_auto_prompt_with_terms_keeps_template_plus_terms(monkeypatch):
+    """词条在场时维持「模板+词条」形态——注入 A/B 实证与 U-WER 基线
+    都基于该形态实测，不动它。"""
+
+    def fake_get_prompt_terms(path=None, theme=None, themes=None, vocab_nouns=None):
+        return "视频中可能涉及以下专有名词：李艮"
+
+    monkeypatch.setattr(learn_module, "get_prompt_terms", fake_get_prompt_terms)
+    source = SimpleNamespace(kind="douyin")
+    out = TranscribeStage.auto_prompt_for_source(source, theme="fengshen")
+    assert "高考" in out  # 领域模板仍在
+    assert "李艮" in out  # 词条仍在
+
+
 def test_build_prompt_passes_theme(monkeypatch):
     captured = {}
 

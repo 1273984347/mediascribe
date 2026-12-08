@@ -45,6 +45,15 @@ precedence:
 
 ### Added
 
+- Empty-terms prompt guard (2026-12-08): auto prompts no longer use the
+  bare domain template when no term section is available. A bare 26-char
+  education template deterministically collapses large-v3 into a
+  hallucination loop on AIGC-voice audio (measured 6/6; template + short
+  guidance collapses too), while template+terms and the neutral zh
+  guidance are both fine — so with an empty term catalog the prompt
+  builder returns None and the engine fills the neutral simplified-zh
+  guidance (the same no-injection prompt `verify` uses, validated on the
+  same audio).
 - Xiyou arc backfill from the 2026-12-07 huangpaoguai (奎木狼/黄袍怪) episode
   review: +15 SAFE pairs (order-sensitive: the compound 三卿四玉→三清四御 must
   precede the substring pair 四玉→四御 in sequential replace), +11 theme
@@ -187,6 +196,14 @@ precedence:
   replacement pairs entered `get_prompt_terms` for every theme and spent
   budget with wrong-theme bias. Contextual entries are replacement-only;
   prompt-only terms stay theme-gated (regression-tested; commit 65473cb).
+- U-WER baseline harness (`scripts/bench/uwer_baseline.py`, 2026-12-08):
+  review-reference parsing truncated the body at the first h3 heading (the
+  bare-string `"## "` stop marker also matched `"### "` prefixes — a real
+  run parsed the reference down to 3 chars), and the `none` config used a
+  bare-template floor the product can never reach, which collapsed 5/5 on
+  AIGC audio. Boundaries are line-anchored now and `none` mirrors the
+  product `theme=None` prompt; measured injection deltas are all at or
+  below the floor (no pollution at the 150-char budget).
 - Benchmark shell scripts now derive repository paths from their location
   instead of hard-coding a developer-specific absolute path.
 - Golden corpus hashes are now line-ending stable, and unit tests no longer

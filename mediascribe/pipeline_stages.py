@@ -912,15 +912,22 @@ class TranscribeStage(Stage):
             }
             domain = kind_to_domain.get(source.kind, "general")
 
-        parts: list[str] = []
-        if get_prompt_template is not None:
-            base = get_prompt_template(domain)
-            if base:
-                parts.append(base)
+        learned = ""
         if get_prompt_terms is not None:
             learned = get_prompt_terms(theme=theme, themes=themes, vocab_nouns=vocab_nouns)
-            if learned:
-                parts.append(learned)
+        # 2026-12-08 郭芙集实证: 领域模板只在词条在场时使用。裸模板(全新
+        # 安装词条库为空 → 26 字符教育模板)在该类 AIGC 音频上确定性塌缩
+        # 「明镜与点点」幻觉循环(6/6), 模板+短引导句同样塌缩; 模板+词条
+        # (189 字符)与纯 zh 引导句(11 字符, CER 全场最优 0.0688)均正常。
+        # 无词条 → 返回 None, 由引擎层 simplified_initial_prompt 填
+        # SIMPLIFIED_ZH_PROMPT(=verify 无注入路径, 同音频实证存活)。
+        parts: list[str] = []
+        if learned:
+            if get_prompt_template is not None:
+                base = get_prompt_template(domain)
+                if base:
+                    parts.append(base)
+            parts.append(learned)
 
         return " ".join(parts) if parts else None
 
