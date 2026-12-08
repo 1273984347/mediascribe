@@ -9,10 +9,14 @@
 同一条音频 × 4 种 prompt 配置（large-v3 / cuda / 产品同款解码参数
 vad_filter=True + beam_size=5 + zh 简体引导 prompt 分层）:
 
-  none      纯 ASR 地板（仅产品默认的简体引导句, 无任何术语段）
-  all       模拟门控前"全量注入": 通用词 + 全部题材词表（预算钳制内）
-  correct   现行门控行为: 通用词 + 音频真实题材的词表
-  mismatch  错配题材注入: 通用词 + 与内容无关的题材词表（污染探针）
+  none      产品 theme=None 真实地板: 模板 + 全局无题材词条
+            （get_prompt_terms()）。产品从不裸跑模板——2026-12-08 实测
+            裸 26 字符教育模板在 AIGC 音频上稳定塌缩为「明镜与点点」
+            幻觉循环（5/5 可复现），而全局词条注入的 189 字符 prompt
+            正常; harness 首版 none 用裸模板, 两轮实测全部塌缩作废。
+  all       模拟门控前"全量注入": 全部题材词表轮转 + 全局词（预算内）
+  correct   现行门控行为: 音频真实题材词表队首 + 全局词（预算内）
+  mismatch  错配题材注入: 与内容无关的题材词表队首 + 全局词（污染探针）
 
 每组输出 vs 人工审校参考稿的 CER（字符级, 去标点空白）与组间差值;
 绝对 CER 含审校稿改写带来的地板, **配置间差值**才是注入污染的量度。
@@ -63,7 +67,10 @@ def build_prompt(config: str, themes_correct: str, themes_mismatch: str) -> str 
         if base:
             parts.append(base)
     if config == "none":
-        learned = ""
+        # 产品 theme=None 的真实地板（auto_prompt_for_source 同源）:
+        # 只有全局无题材词条, 题材词表不注入。裸模板是产品不可达状态,
+        # 且实测会在 AIGC 音频上塌缩（见模块 docstring）。
+        learned = get_prompt_terms()
     elif config == "all":
         learned = get_prompt_terms(themes=sorted(THEME_KEYWORDS))
     elif config == "correct":
@@ -81,15 +88,23 @@ def build_prompt(config: str, themes_correct: str, themes_mismatch: str) -> str 
 def load_reference(path: Path) -> str:
     """审校稿/纯文本 → 参考正文字符串。
 
-    审校稿取「## 转录内容（审校版）」到「### 审校说明」之间, 去 speaker
-    标签/标题/markdown 符号; 再统一去标点空白留 CJK+字母数字。
+    审校稿取「## 转录内容（审校版）」标题行到「### 审校说明」小节（或
+    下一处真 h2 行）之间, 去 speaker 标签/标题/markdown 符号; 再统一去
+    标点空白留 CJK+字母数字。边界一律行锚定匹配：裸串 `"## "` 会命中
+    `"### "` 小节标题的前缀, 把正文截断在第一个 h3（2026-12-08 郭芙集
+    实跑 3 字符事故）。
     """
     text = path.read_text(encoding="utf-8")
-    if "## 转录内容" in text:
-        text = text.split("## 转录内容", 1)[1]
-        for stop in ("### 审校说明", "## "):
-            if stop in text:
-                text = text.split(stop, 1)[0]
+    start = re.search(r"^## 转录内容.*$", text, flags=re.M)
+    if start:
+        text = text[start.end() :]
+        stops = [
+            m.start()
+            for pattern in (r"^### 审校说明", r"^## (?!#)")
+            if (m := re.search(pattern, text, flags=re.M))
+        ]
+        if stops:
+            text = text[: min(stops)]
     text = re.sub(r"^\s*#+.*$", "", text, flags=re.M)  # 标题行
     text = re.sub(r"^\s*\*\*[^*]{1,20}\*\*[：:]", "", text, flags=re.M)  # speaker 标签
     text = text.replace("*", "").replace("`", "")
