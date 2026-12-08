@@ -1,0 +1,53 @@
+{
+  "version": "1",
+  "catalogs": {
+    "general": {
+      "path": "general.json",
+      "level": "general"
+    },
+    "fengshen": {
+      "path": "works/fengshen.json",
+      "level": "work"
+    },
+    "xiyou": {
+      "path": "works/xiyou.json",
+      "level": "work"
+    },
+    "antian": {
+      "path": "works/antian.json",
+      "level": "work"
+    },
+    "baoxiang": {
+      "path": "works/baoxiang.json",
+      "level": "work"
+    },
+    "shendiao": {
+      "path": "works/shendiao.json",
+      "level": "work"
+    },
+    "shediao": {
+      "path": "works/shediao.json",
+      "level": "work"
+    },
+    "yitian": {
+      "path": "works/yitian.json",
+      "level": "work"
+    },
+    "tianlong": {
+      "path": "works/tianlong.json",
+      "level": "work"
+    },
+    "xiaoao": {
+      "path": "works/xiaoao.json",
+      "level": "work"
+    },
+    "luding": {
+      "path": "works/luding.json",
+      "level": "work"
+    },
+    "qzg": {
+      "path": "works/qzg.json",
+      "level": "work"
+    }
+  }
+}

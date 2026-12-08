@@ -174,12 +174,14 @@ packages = [
         "mediascribe.events",
         "mediascribe.mcp_server",
         "mediascribe.plugins",
+        "mediascribe.terms",
         "examples",
         "examples.plugins",
     ]
 
 [tool.setuptools.package-data]
 mediascribe = ["py.typed"]
+"mediascribe.terms" = ["data/*.json", "data/works/*.json"]
 "mediascribe.web" = ["static/*", "static/**/*"]
 
 [tool.mypy]

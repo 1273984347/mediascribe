@@ -45,6 +45,17 @@ precedence:
 
 ### Added
 
+- Term catalog data files (方案 A, 2026-12-09): all catalog data moved
+  from the 983-line seed script literal to `mediascribe/terms/data/`
+  (manifest + one JSON per work + general), shipped in the wheel and
+  loaded via `mediascribe/terms/loader.py` (importlib.resources,
+  lru_cache, clear_cache escape hatch). Seed script is now a thin
+  loader-fed seeder (--force semantics unchanged); doctor gains a
+  term-data integrity check with prompt budget estimation (char budget
+  150/180 + ~223-token truncation line). Verified by AST-exact
+  conversion (435 SAFE pairs / 26 nouns × 11 themes / 2 contextual,
+  equality-asserted against the original module, 192 evidence notes
+  preserved) plus a real wheel-build + pip-install smoke test.
 - Qzg (甄嬛传/清宫) term catalog (2026-12-08): backfilled from the
   星空《梦开始的地方》episode review (24:24, ~95 corrections) — theme
   keywords + 26 prompt nouns + 37 SAFE pairs + 2 contextual pairs

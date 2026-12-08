@@ -335,6 +335,55 @@ def _check_terms() -> None:
         _check("learn 术语", True, "无法读取（跳过）")
 
 
+def _check_term_catalogs() -> None:
+    """📌 词表数据文件（方案 A, 2026-12-09）— manifest/目录完整性 +
+    prompt 预算估算（当前词表注入长度 vs 150/180 预算与 ~223 token
+    截断线）。数据文件随包分发, 读取失败按 warning 处理不算失败。"""
+    print(t("DOCTOR_SECTION_TERMS"))
+    try:
+        from .terms.loader import load_catalog, load_manifest
+
+        manifest = load_manifest()
+        catalogs = manifest["catalogs"]
+        works = [cid for cid, e in catalogs.items() if e.get("level") == "work"]
+        problems: list[str] = []
+        for cid in works:
+            cat = load_catalog(cid)
+            seen: set[str] = set()
+            for k in cat["keywords"]:
+                if len(k) < 2:
+                    problems.append(f"{cid} 关键字过宽: {k}")
+                if k in seen:
+                    problems.append(f"{cid} 关键字重复: {k}")
+                seen.add(k)
+            for term in cat["prompt_terms"]:
+                if len(term) < 2:
+                    problems.append(f"{cid} 词目过短: {term}")
+        from .learn import get_prompt_terms
+
+        unthemed = get_prompt_terms()
+        # token 估算按 U4 实测口径(budget-ab-20261208): 术语段字符 ≈ 1:1
+        # token + 固定前缀 14, 真实截断线 ~223 token。
+        budget_lines = [f"无题材注入 {len(unthemed)} 字符(≈{len(unthemed) + 14} token)"]
+        for cid in works:
+            themed = get_prompt_terms(theme=cid)
+            budget_lines.append(f"{cid} {len(themed)} 字符(≈{len(themed) + 14} token)")
+        _check(
+            "词表数据文件",
+            not problems,
+            f"{len(works)} 个题材目录 + general；"
+            + (
+                "；".join(budget_lines)
+                + "；预算 150/硬顶 180 为字符口径, 真实约束=Whisper ~223 token 截断线"
+                "（修改 data/*.json 后需重启进程或调 terms.loader.clear_cache()）"
+                if not problems
+                else "；".join(problems[:6])
+            ),
+        )
+    except Exception as exc:  # pragma: no cover - 环境缺失时降级
+        _check("词表数据文件", True, f"无法读取（跳过: {exc}）")
+
+
 def _check_env_config() -> None:
     """R-4(2026-11-21 架构评审): env 变量汇总 —— 单一真源 env_registry。
 
@@ -396,6 +445,7 @@ def run_doctor(workspace: Optional[Path] = None, *, offline: bool = False) -> in
         warnings.append(retention["warning"])
     _check_cookies()
     _check_terms()
+    _check_term_catalogs()
     _check_env_config()
 
     status = "BLOCKED" if blockers else ("READY_WITH_WARNINGS" if warnings else "READY")

@@ -151,7 +151,7 @@ transcript reuses the same theme so the two passes never diverge on prompt
 content. `--prompt-theme` remains as a manual override. Theme-tagged entries
 are prompt-only and never auto-replace text; theme-tagged *contextual*
 replacements (e.g. 李根→李艮) apply only while the theme matches. The theme
-catalog lives in `scripts/pipeline/seed_learned_terms.py`
+catalog lives in `mediascribe/terms/data/` (JSON files + manifest, loaded by `mediascribe/terms/loader.py`; the seed script feeds the runtime cache)
 (`PROMPT_TERMS_BY_THEME` / `CONTEXTUAL_TERMS`).
 
 `learn edit --conservative --pending-out review.md`: feed a proofread

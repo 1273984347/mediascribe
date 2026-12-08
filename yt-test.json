@@ -1,0 +1,39 @@
+{
+  "source": {
+    "raw_input": "https://example.com/v",
+    "kind": "youtube",
+    "bv": null,
+    "url": "https://example.com/v",
+    "path": null
+  },
+  "engine": "unknown",
+  "model": "tiny",
+  "audio_path": "\\tmp\\a.wav",
+  "video_path": "\\tmp\\v.mp4",
+  "download_metadata": null,
+  "language": "en",
+  "speaker_diarization": false,
+  "prompt_theme": null,
+  "prompt_themes": [],
+  "vocab_nouns": [],
+  "phonetic_fixes": [],
+  "llm_post_process": {
+    "status": "llm-disabled",
+    "model": "deepseek-chat"
+  },
+  "hallucination_repeats_removed": 0,
+  "repeated_pairs_suspect": [],
+  "resource_notices": [],
+  "resource_degrade_reasons": [],
+  "selection_requested": {
+    "engine": "auto",
+    "model": "auto",
+    "device": "auto"
+  },
+  "selection_effective": {
+    "engine": "faster-whisper",
+    "model": "tiny",
+    "device": "auto"
+  },
+  "generated_at": "2026-12-08T23:39:22.800715"
+}

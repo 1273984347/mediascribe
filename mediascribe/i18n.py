@@ -2088,6 +2088,10 @@ Environment variables:
         "en": "\n📌 ASR term library (optional)",
         "zh": "\n📌 ASR 术语库（可选）",
     }
+    TERMS_UNKNOWN_CATALOG = {
+        "en": "Unknown term catalog: {catalog_id!r}",
+        "zh": "未知词表: {catalog_id!r}",
+    }
     DOCTOR_BANNER = {
         "en": "🩺 MediaScribe environment check",
         "zh": "🩺 MediaScribe 环境自检",
