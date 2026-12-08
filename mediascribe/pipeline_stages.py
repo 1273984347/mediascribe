@@ -43,14 +43,12 @@ v3.1.0 / v3.2.0a 的公共契约全部保持:
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import threading
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Dict, List, Optional
 
@@ -932,674 +930,16 @@ class TranscribeStage(Stage):
         return " ".join(parts) if parts else None
 
 
-class AssembleStage(Stage):
-    """写 Markdown + metadata JSON,封装 :class:`TranscriptResult`。
-
-    路径解析与 markdown 段落切分复用 v3.2.0a ``Pipeline`` 内的
-    私有方法。``Pipeline`` 通过 :meth:`set_helpers` 注入,避免
-    stage 持有整条 Pipeline 引用形成循环。
-    """
-
-    name = "assemble"
-
-    def __init__(
-        self,
-        resolve_output_path: Callable[[str, Optional[Path]], Path],
-        resolve_metadata_path: Callable[[Path], Path],
-        build_markdown: Callable[..., str],
-    ):
-        self._resolve_output_path = resolve_output_path
-        self._resolve_metadata_path = resolve_metadata_path
-        self._build_markdown = build_markdown
-        # v3.4.0: 签名探测 — 注入的 build_markdown 带 ``ctx`` 形参或
-        # ``**kwargs`` 时才透传 PipelineContext (时间戳/来源),旧的
-        # 4 参可调用(测试 lambda *a: ...) 保持不传,契约不破。
-        import inspect
-
-        try:
-            params = inspect.signature(build_markdown).parameters
-            self._accepts_ctx = "ctx" in params or any(
-                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
-            )
-        except (TypeError, ValueError):
-            self._accepts_ctx = False
-
-    def should_run(self, ctx: PipelineContext) -> bool:
-        return bool(ctx.text)
-
-    def run(self, ctx: PipelineContext) -> PipelineContext:
-        """编排: 校验 → 文本三连后处理 → 渲染落盘 → 组装结果。
-
-        (2026-11-03 拆分, 原 95 行 run 分为 _validate_inputs /
-        _process_text / _render_markdown / _build_metadata 四个私有阶段;
-        行为零变化, TestAssembleStage 契约网覆盖。)
-        """
-        self._validate_inputs(ctx)
-        # mypy 类型收窄: _validate_inputs 已用 RuntimeError 保证以下字段
-        # 非 None (assert 仅为类型提示, -O 剥掉后 RuntimeError 防线仍在)
-        assert ctx.source is not None
-        assert ctx.text is not None
-        assert ctx.transcription is not None
-        assert ctx.audio_path is not None
-        base_name = ctx.base_name or ctx.source.display_name
-
-        text, halluc_removed, repeated_pairs, llm_status, llm_model = self._process_text(
-            ctx.text, ctx
-        )
-        ctx.raise_if_cancelled()  # LLM 后处理后(可能阻塞)
-
-        try:
-            transcript_path, metadata_path, metadata = self._write_outputs(
-                ctx,
-                ctx.source,
-                ctx.transcription,
-                base_name,
-                text,
-                halluc_removed,
-                repeated_pairs,
-                llm_status,
-                llm_model,
-            )
-        except OSError as exc:
-            raise ResultWriteError(t("RESULT_WRITE_FAILED", reason=str(exc))) from exc
-
-        ctx.transcript_path = transcript_path
-        ctx.metadata_path = metadata_path
-        ctx.metadata = metadata
-        ctx.result = TranscriptResult(
-            source=ctx.source,
-            engine=metadata["engine"],
-            model=str(ctx.transcription.get("model") or ctx.settings.model or ""),
-            text=text,
-            audio_path=ctx.audio_path,
-            transcript_path=transcript_path,
-            video_path=ctx.video_path,
-            metadata_path=metadata_path,
-            metadata=metadata,
-            segments=ctx.transcription.get("segments"),
-            language=ctx.transcription.get("language"),
-            speaker_diarization=ctx.transcription.get("speaker_diarization", False),
-            duration_seconds=round(max(0.0, time.monotonic() - ctx.started_at), 3),
-        )
-        return ctx
-
-    @staticmethod
-    def _validate_inputs(ctx: PipelineContext) -> None:
-        """跨 stage 边界的关键校验 (P2-11: -O 下 assert 会被剥掉, 改
-        RuntimeError — ctx 不完整时会带着 None 一路炸到更深处)。"""
-        if ctx.source is None:
-            raise RuntimeError("AssembleStage requires ctx.source (run ParseSourceStage first)")
-        if ctx.text is None:
-            raise RuntimeError("AssembleStage requires ctx.text (run TranscribeStage first)")
-        if ctx.transcription is None:
-            raise RuntimeError(
-                "AssembleStage requires ctx.transcription (run TranscribeStage first)"
-            )
-        ctx.raise_if_cancelled()  # 落盘前(LLM 后处理可能阻塞)
-        # P2-11: TranscribeStage 已保证 audio_path 非空; 校验放在取消检查之后,
-        # 取消请求优先于结构校验。
-        if ctx.audio_path is None:
-            raise RuntimeError("AssembleStage requires ctx.audio_path (run TranscribeStage first)")
-
-    def _process_text(self, text: str, ctx: PipelineContext) -> tuple:
-        """文本三连后处理: 术语校正 → 幻觉重复收敛 → LLM 后处理。
-
-        返回 ``(text, halluc_removed, repeated_pairs, llm_status, llm_model)``。
-        """
-        # v3.2.0b: 自动后处理 (术语校正,含学习术语; U2 题材 contextual)
-        text = self._post_process(text, ctx)
-
-        # v3.4.2: 幻觉重复收敛 (ASR 解码循环 >=3 连相同句收敛为 1)
-        text, halluc_removed, repeated_pairs = self._collapse_repeats(text)
-
-        # v3.2.0d: LLM 后处理 (专有名词 / 同音字 / 标点 / 分段)
-        # 失败时回退到原文,不阻塞 pipeline
-        text, llm_status, llm_model = self._llm_post_process(text, ctx)
-        return text, halluc_removed, repeated_pairs, llm_status, llm_model
-
-    def _render_markdown(
-        self,
-        ctx: PipelineContext,
-        base_name: str,
-        text: str,
-        halluc_removed: int,
-        llm_status: str,
-        llm_model: str,
-    ) -> str:
-        """构建 markdown 并插入后处理状态 banner。"""
-        # v3.4.0: 注入 ctx 供 build_markdown 读 timestamps / source
-        # (仅当注入的可调用签名接受时,见 __init__ 签名探测)
-        if self._accepts_ctx:
-            markdown = self._build_markdown(
-                base_name, text, ctx.transcription, ctx.downloaded, ctx=ctx
-            )
-        else:
-            markdown = self._build_markdown(base_name, text, ctx.transcription, ctx.downloaded)
-        if not markdown.strip():
-            raise ResultValidationError(t("RESULT_INVALID", reason="empty markdown"))
-        extra = f"; 幻觉重复收敛 {halluc_removed} 句" if halluc_removed else ""
-        return self._inject_status_banner(markdown, llm_status, llm_model, extra_note=extra)
-
-    def _write_outputs(
-        self,
-        ctx: PipelineContext,
-        source: SourceRef,
-        transcription: Dict[str, Any],
-        base_name: str,
-        text: str,
-        halluc_removed: int,
-        repeated_pairs: list,
-        llm_status: str,
-        llm_model: str,
-    ) -> tuple:
-        """渲染 markdown + metadata 并原子落盘, 返回 (transcript, metadata 路径, metadata)。"""
-        transcript_path = self._resolve_output_path(base_name, ctx.output)
-        metadata_path = self._resolve_metadata_path(transcript_path)
-        transcript_path.parent.mkdir(parents=True, exist_ok=True)
-
-        markdown = self._render_markdown(
-            ctx, base_name, text, halluc_removed, llm_status, llm_model
-        )
-        if not markdown.strip():
-            raise ResultValidationError(t("RESULT_INVALID", reason="empty markdown"))
-        reported_engine = transcription.get("engine")
-        if reported_engine and reported_engine != self._transcriber_name(ctx):
-            raise ResultValidationError(t("RESULT_INVALID", reason="engine metadata mismatch"))
-        # v3.2.0e+: 原子写避免半写污染（markdown 通常 5-200KB）
-        _atomic_write_text(transcript_path, markdown, encoding="utf-8")
-
-        metadata = {
-            "source": {
-                "raw_input": source.raw_input,
-                "kind": source.kind,
-                "bv": source.bv,
-                "url": source.url,
-                "path": str(source.path) if source.path else None,
-            },
-            "engine": self._transcriber_name(ctx),
-            "model": transcription.get("model"),
-            "audio_path": str(ctx.audio_path) if ctx.audio_path else None,
-            "video_path": str(ctx.video_path) if ctx.video_path else None,
-            "download_metadata": ctx.downloaded.metadata if ctx.downloaded else None,
-            "language": transcription.get("language"),
-            "speaker_diarization": transcription.get("speaker_diarization", False),
-            # U1 (2026-12-06): 解析后的题材落盘 — cross_check 读同一值
-            # 拼对照稿 prompt, 保证主稿/对照稿题材同源(不产生伪分歧)
-            "prompt_theme": ctx.prompt_theme,
-            # ② L2 (2026-12-07): 多题材列表落盘（内容匹配可命中多个词表）
-            "prompt_themes": list(ctx.prompt_themes),
-            # 路径一 (2026-12-07): 内容证据词目落盘 — cross_check 同源注入
-            "vocab_nouns": list(ctx.vocab_nouns),
-            # 路径二 (2026-12-07): 语音纠错替换审计轨迹
-            "phonetic_fixes": ctx.phonetic_fixes,
-            "llm_post_process": {
-                "status": llm_status,
-                "model": llm_model,
-            },
-            "hallucination_repeats_removed": halluc_removed,
-            "repeated_pairs_suspect": repeated_pairs[:10],
-            # 资源守卫的降档/过载说明 —— 让用户知道「这次为什么用了小模型」
-            "resource_notices": list(ctx.resource_notices),
-            "resource_degrade_reasons": list(ctx.resource_degrade_reasons),
-            "selection_requested": {
-                "engine": ctx.settings.requested_engine,
-                "model": ctx.settings.requested_model,
-                "device": ctx.settings.requested_device,
-            },
-            "selection_effective": {
-                "engine": ctx.engine_name or ctx.settings.engine,
-                "model": transcription.get("model") or ctx.settings.model,
-                "device": ctx.settings.device,
-            },
-            "generated_at": datetime.now().isoformat(),
-        }
-        _atomic_write_text(metadata_path, _json_dump(metadata), encoding="utf-8")
-
-        return transcript_path, metadata_path, metadata
-
-    @staticmethod
-    def _transcriber_name(ctx: PipelineContext) -> str:
-        # P2-12: engine_name 已在 PipelineContext 显式声明,直接读。
-        return ctx.engine_name or "unknown"
-
-    @staticmethod
-    def _post_process(text: str, ctx: PipelineContext) -> str:
-        """自动术语校正 (含学习术语; U2/② L2: 题材内 contextual 条目按
-        解析题材列表生效)。"""
-        try:
-            from .post_process import post_process_transcript
-
-            themes = list(getattr(ctx, "prompt_themes", None) or [])
-            if not themes and ctx.prompt_theme:
-                themes = [ctx.prompt_theme]
-            text = post_process_transcript(text, themes=themes)
-        except Exception:
-            return text
-        # 路径二 (2026-12-07): 语音键门控纠错——题材命中作用域内默认启用
-        # （红线结构性成立: 无题材=无词表=零操作; 两场实录评估 precision 1.00,
-        # 详见 output/reports/2026-12-07-guofu-verification-retro.md 附记）。
-        # 提议随 metadata 落盘供审计。
-        if themes:
-            try:
-                from .learn import theme_vocab_nouns
-                from .phonetic_correct import phonetic_correct
-
-                vocab = theme_vocab_nouns(themes)
-                corrected, fixes = phonetic_correct(text, vocab)
-                if fixes:
-                    text = corrected
-                    ctx.phonetic_fixes = [[f.start, f.old, f.new, f.term] for f in fixes]
-                    logger.warning(
-                        "语音键纠错: %d 处替换（题材 %s）— 审校注意核对",
-                        len(fixes),
-                        ",".join(themes),
-                    )
-            except Exception:  # noqa: BLE001 — 纠错失败不阻塞交付
-                logger.debug("phonetic correction failed", exc_info=True)
-        return text
-
-    @staticmethod
-    def _collapse_repeats(text: str) -> tuple:
-        """幻觉重复收敛: >=3 连相同句收敛为 1。
-
-        返回 ``(新文本, 删除句数, 2 连可疑列表)`` — 2 连不足自动收敛
-        阈值(v3.4.3, 2026-10-02 复盘: 连续三集出现 2 连 ASR 伪影全靠
-        审校手工发现), 这里只告警不修改, 供审校重点定位; metadata
-        同步记录 ``repeated_pairs_suspect``。
-        """
-        if not text:
-            return text, 0, []
-        try:
-            from .post_process import (
-                collapse_hallucination_repeats,
-                detect_repeated_pairs_detailed,
-            )
-
-            new_text, removed = collapse_hallucination_repeats(text)
-            if removed:
-                logger.warning("幻觉重复收敛: 删除 %d 句解码循环", removed)
-            pairs = detect_repeated_pairs_detailed(new_text)
-            if pairs:
-                echo_n = sum(1 for p in pairs if p["kind"] == "echo")
-                logger.warning(
-                    "检测到 %d 处 2 连重复(未自动合并, 审校注意): 疑似应答式口语 %d 处、疑似伪影 %d 处 — %s",
-                    len(pairs),
-                    echo_n,
-                    len(pairs) - echo_n,
-                    "、".join(f"「{p['text'][:24]}」({p['kind']})" for p in pairs[:5]),
-                )
-            return new_text, removed, pairs
-        except Exception:
-            return text, 0, []
-
-    @staticmethod
-    def _llm_post_process(text: str, ctx: PipelineContext) -> tuple[str, str, str]:
-        """LLM 后处理 (专有名词 / 同音字 / 标点 / 分段)。
-
-        Returns
-        -------
-        (text, status, model) : tuple
-            - text: 处理后文本 (失败回退原文)
-            - status: ``llm-reviewed`` / ``llm-failed`` / ``llm-disabled`` /
-              ``llm-skipped``
-            - model: 使用的模型名 (未启用时为空字符串)
-        """
-        try:
-            from .llm_post_process import LLMPostProcessor
-        except ImportError:
-            return text, "llm-disabled", ""
-        try:
-            processor = LLMPostProcessor.from_settings(ctx.settings)
-            if processor is None:
-                return text, "llm-disabled", ""
-            processed, status = processor.post_process(
-                text,
-                context=_build_llm_context(ctx),
-            )
-            return processed, status, processor.model
-        except Exception as exc:
-            import logging
-
-            logging.getLogger(__name__).warning("LLM post-process pipeline stage failed: %r", exc)
-            return text, "llm-failed", ""
-
-    @staticmethod
-    def _inject_status_banner(markdown: str, status: str, model: str, extra_note: str = "") -> str:
-        """在 markdown 头部插入后处理状态 HTML 注释。
-
-        Banner 形如::
-
-            <!-- post-process: llm-reviewed (model=deepseek-chat) -->
-
-        ``extra_note`` 非空时追加进注释括号内(如 "; 幻觉重复收敛 3 句")。
-        原有 markdown 内容保持不变。
-        """
-        try:
-            from .llm_post_process import build_status_banner
-
-            banner = build_status_banner(status, model)
-        except Exception:
-            banner = f"<!-- post-process: {status} -->"
-        if extra_note and banner.rstrip().endswith("-->"):
-            banner = banner.rstrip()[: -len("-->")].rstrip() + extra_note + " -->"
-        return f"{banner}\n\n{markdown}"
-
-
-def _build_llm_context(ctx: PipelineContext) -> dict:
-    """从 PipelineContext 提取 LLM 后处理需要的上下文。"""
-    context: dict = {}
-    if ctx.downloaded and ctx.downloaded.metadata:
-        meta = ctx.downloaded.metadata
-        # 标题字段优先级: title > webpage_url_domain > None
-        title = meta.get("title") or meta.get("webpage_url_domain")
-        if title:
-            context["title"] = title
-    if ctx.source is not None:
-        context["kind"] = ctx.source.kind
-        if ctx.source.url:
-            context["source_url"] = ctx.source.url
-    return context
-
-
 # ---------------------------------------------------------------------------
-# v3.4.3: 中间媒体清理(转录成功后, settings.cleanup_media 开关)
+# 2026-12-09 机械拆分: AssembleStage 与 Cleanup 家族迁至独立模块
+# (mediascribe/assemble_stage.py / mediascribe/cleanup_stage.py)。
+# 本模块经 PEP 562 __getattr__ 再导出全部搬移符号 —— 28 个既有消费方
+# 的 `from .pipeline_stages import <符号>` 路径不变; 新模块反向 import
+# 本模块的 Stage/PipelineContext 等基类, 模块级无循环(本模块不做
+# 模块级反向 import, 属性访问时才触发)。
 # ---------------------------------------------------------------------------
-def _probe_source_alive(url: str, timeout: float = 5.0) -> Optional[bool]:
-    """轻量探测来源 URL 是否仍可回取 — 第三采样重下载的前提。
-
-    Returns
-    -------
-    ``True``  页面/资源仍在 (2xx/3xx, 或 403/405 这类反爬挡板但资源存在);
-    ``False`` 确定已失效 (404 / 410);
-    ``None``  无法判定 (网络错误 / 超时 / 离线环境)。
-    """
-    import urllib.error
-    import urllib.parse
-    import urllib.request
-
-    # 只探测 http(s) 来源; 其它 scheme (file: 等) 视同不可回取
-    if urllib.parse.urlparse(url).scheme not in ("http", "https"):
-        return False
-
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 — scheme 已白名单
-            return True if resp.status < 400 else False
-    except urllib.error.HTTPError as exc:
-        if exc.code in (404, 410):
-            return False
-        if exc.code in (403, 405, 501):  # HEAD 被拒但资源大概率存在
-            return True
-        return None
-    except Exception:
-        return None
 
 
-def _cleanup_force_enabled() -> bool:
-    """MEDIASCRIBE_CLEANUP_FORCE 宽词表 (1/true/yes/on)。"""
-    return os.environ.get("MEDIASCRIBE_CLEANUP_FORCE", "").lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
-
-
-def _history_media_for_source(
-    settings: Settings, source_url: str, managed: tuple[Path, Path]
-) -> List[Path]:
-    """V2 (2026-12-07): 扫 metadata 目录, 收集同一 source.url 历史运行
-    记录的中间媒体路径（仍限托管目录内、文件存在才收集）。
-
-    同一源视频多轮重跑会各留一份指纹不同的中间媒体；metadata JSON
-    是跨运行的产物→媒体路径权威映射。损坏条目跳过，绝不抛异常。
-    """
-    import json as _json
-
-    meta_dir = settings.workspace_root / "metadata"
-    if not meta_dir.is_dir():
-        return []
-    found: List[Path] = []
-    for meta_file in sorted(meta_dir.glob("*.json")):
-        try:
-            payload = _json.loads(meta_file.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        src = payload.get("source") or {}
-        if src.get("url") != source_url:
-            continue
-        for key in ("audio_path", "video_path"):
-            value = payload.get(key)
-            if not value:
-                continue
-            try:
-                path = Path(str(value))
-                if path.is_file() and any(path.resolve().is_relative_to(d) for d in managed):
-                    found.append(path)
-            except Exception:
-                continue
-    return found
-
-
-def cleanup_intermediate_media(
-    settings: Settings,
-    *paths: Optional[Path],
-    source_url: Optional[str] = None,
-    group_by_source: bool = False,
-) -> List[Path]:
-    """删除托管目录内的中间媒体文件, 返回成功删除的路径列表。
-
-    安全边界: 只删 ``settings.audio_dir`` / ``settings.downloads_dir``
-    下的文件 — 用户自备的本地视频/音频(kind=video/audio, 路径在托管
-    目录之外)与持久化下载缓存目录内的文件一律不动。单个文件删除失败
-    (Windows 文件占用等)只警告不抛, 绝不影响已交付的转录结果。
-
-    2026-11-02 可逆性门控: 带 ``source_url`` 时删除前先探测来源是否
-    仍可回取 — 平台视频一旦下架, 第三采样 (verify) 的重下载路径就
-    **永久消失**。探测结果为 "已失效" 或 "无法判定" 时拒绝删除并
-    明示; 确需离线批量清理可设 ``MEDIASCRIBE_CLEANUP_FORCE=1`` 跳过
-    探测。本地文件来源 (无 URL) 不受影响。
-
-    V2 (2026-12-07 郭芙场复盘): ``group_by_source=True`` 时按 metadata
-    目录的历史记录归组——同一 ``source.url`` 的多轮重跑各留一份指纹
-    不同的中间媒体（实测单集三轮留 2 wav + 3 m4a），清扫时按历史
-    metadata 记录的 audio_path/video_path 一并删除（仍受托管目录
-    白名单约束）。默认 False 保持旧行为。
-    """
-    managed = (settings.audio_dir.resolve(), settings.downloads_dir.resolve())
-    deletable: List[Path] = []
-    for p in paths:
-        if p is None:
-            continue
-        try:
-            path = Path(p)
-            if not path.is_file():
-                continue
-            if not any(path.resolve().is_relative_to(d) for d in managed):
-                continue
-            deletable.append(path)
-        except Exception as exc:
-            logger.warning("清理中间媒体失败(忽略): %s: %r", p, exc)
-
-    if group_by_source and source_url:
-        deletable.extend(_history_media_for_source(settings, source_url, managed))
-        # 去重保序
-        seen: set[str] = set()
-        deduped: List[Path] = []
-        for path in deletable:
-            key = str(path.resolve())
-            if key not in seen:
-                seen.add(key)
-                deduped.append(path)
-        deletable = deduped
-
-    if not deletable:
-        return []
-
-    if source_url and not _cleanup_force_enabled():
-        alive = _probe_source_alive(source_url)
-        if alive is not True:
-            state = "gone" if alive is False else "unknown"
-            logger.warning(
-                "来源可达性探测未通过 (%s): %s — 拒绝清理, 详见打印警告", state, source_url
-            )
-            print(t("CLEANUP_SOURCE_UNREACHABLE", url=source_url))
-            return []
-
-    deleted: List[Path] = []
-    for path in deletable:
-        try:
-            size_mb = path.stat().st_size / 1048576
-            path.unlink()
-            deleted.append(path)
-            logger.info("已清理中间媒体: %s (%.1f MB)", path.name, size_mb)
-        except Exception as exc:
-            logger.warning("清理中间媒体失败(忽略): %s: %r", path, exc)
-    return deleted
-
-
-# 2026-10-08 复盘: cleanup 在 crosscheck 后即删媒体, 残余存疑(两模型同误处)
-# 将失去回听/第三采样复核路径 — 删除前明示, 审校场景建议先验证再清理。
-CLEANUP_REVIEW_HINT = (
-    "⚠️ 清理提示: 中间媒体删除后, 转录稿存疑处将无法回听复核; "
-    "审校场景建议先 `python -m mediascribe verify <转录稿>` 完成第三采样再清理"
-    "(删除后可按 metadata 里的来源 URL 重新下载)。"
-)
-
-
-def print_cleanup_review_hint() -> None:
-    """删除中间媒体前打印存疑复核提示(两个清理调用点共用)。"""
-    print(CLEANUP_REVIEW_HINT)
-
-
-def sweep_orphan_media(
-    settings: Settings,
-    *,
-    min_age_s: float = 7200.0,
-    now: Optional[float] = None,
-) -> List[Path]:
-    """清扫托管媒体目录中无 metadata 引用的孤儿文件 (U2, 2026-12-08)。
-
-    黄袍怪场实录: 两次资源熔断各留一组同字节 wav+m4a, 与"成功运行须留到
-    审校完"的媒体混放, 清理时需逐个甄别。孤儿判据:
-
-    - 文件位于 ``settings.audio_dir`` / ``settings.downloads_dir`` (只动
-      托管目录, 用户自备文件永不触碰);
-    - 不被任何 ``metadata/*.json`` 的 ``audio_path`` / ``video_path`` 引用;
-    - mtime 距今 ≥ ``min_age_s`` (默认 2h) — metadata 在转录完成后才写,
-      年限窗保护并行在跑任务 (长视频下载→组装间隔可能超 30min)。
-
-    逐文件容错, 返回成功删除的路径。典型调用点: Pipeline.transcribe()
-    启动时顺带清扫。
-    """
-    referenced: set[str] = set()
-    if settings.metadata_dir.is_dir():
-        for meta_file in settings.metadata_dir.glob("*.json"):
-            try:
-                data = json.loads(meta_file.read_text(encoding="utf-8"))
-            except Exception:
-                continue  # 损坏/非 json 跳过, 不影响其余
-            if not isinstance(data, dict):
-                continue
-            for key in ("audio_path", "video_path"):
-                value = data.get(key)
-                if isinstance(value, str) and value:
-                    try:
-                        referenced.add(str(Path(value).resolve()))
-                    except Exception:
-                        continue
-
-    now_ts = time.time() if now is None else now
-    deleted: List[Path] = []
-    for directory in (settings.audio_dir, settings.downloads_dir):
-        if not directory.is_dir():
-            continue
-        for f in sorted(directory.iterdir()):
-            if not f.is_file():
-                continue
-            try:
-                if str(f.resolve()) in referenced:
-                    continue
-                if now_ts - f.stat().st_mtime < min_age_s:
-                    continue
-                size_mb = f.stat().st_size / 1048576
-                f.unlink()
-                deleted.append(f)
-                logger.info("孤儿媒体清扫: %s (%.1f MB, 无 metadata 引用)", f.name, size_mb)
-            except Exception as exc:
-                logger.warning("孤儿媒体清扫失败(忽略): %s: %r", f, exc)
-    return deleted
-
-
-def cleanup_after_success(
-    settings: Settings,
-    source_url: Optional[str],
-    *paths: Optional[Path],
-) -> List[Path]:
-    """转录成功后的统一清理入口 — 提示 + 可逆门控 + 汇总打印。
-
-    三个调用点共用 (2026-11-03 双轨收敛): stage 链的
-    :class:`CleanupStage` / 公众号视频文章路径 (pipeline.py, 不走链) /
-    ``--cross-check`` 延迟清理 (__main__.py)。门控语义改这里一处即可,
-    不再需要每加一个非链上路径就手工补一份清理三件套。
-    """
-    print_cleanup_review_hint()
-    deleted = cleanup_intermediate_media(settings, *paths, source_url=source_url)
-    if deleted:
-        print(t("CLI_CLEANUP_DONE", n=len(deleted)))
-    return deleted
-
-
-class CleanupStage(Stage):
-    """转录成功后删除本任务的中间媒体(settings.cleanup_media=True 时)。
-
-    链上最后一个 stage:``should_run`` 要求 ``ctx.result is not None`` —
-    任一前置 stage 失败都到不了这里, 中间文件保留供断点续跑排查。
-    用户自备的本地文件不在托管目录, :func:`cleanup_intermediate_media`
-    的目录白名单保证其永不删除。
-    """
-
-    name = "cleanup"
-    runs_after_result = True
-
-    def should_run(self, ctx: PipelineContext) -> bool:
-        return bool(getattr(ctx.settings, "cleanup_media", False)) and ctx.result is not None
-
-    def run(self, ctx: PipelineContext) -> PipelineContext:
-        source_ref = getattr(ctx, "source", None)
-        source_url = source_ref.url if source_ref is not None else None
-        cleanup_after_success(ctx.settings, source_url, ctx.audio_path, ctx.video_path)
-        return ctx
-
-
-# ---------------------------------------------------------------------------
-# 工具函数
-# ---------------------------------------------------------------------------
-def _json_dump(obj: Any) -> str:
-    """:func:`json.dumps` 包装, ``ensure_ascii=False`` + ``indent=2``。
-
-    抽出来便于 :class:`AssembleStage` 测试中替换(monkey-patch)。
-    """
-    import json
-
-    return json.dumps(obj, ensure_ascii=False, indent=2)
-
-
-def _atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None:
-    """原子写文本文件的稳定委托 — 实现见 :mod:`mediascribe.atomic_io`。
-
-    保留本模块级名字: pipeline / chunked / 多个测试都从这里 import
-    或 monkey-patch 该符号。约束(Path.write_text mock 兼容、同目录
-    tmp、pid+uuid8 防碰撞)的完整说明在 atomic_io 模块 docstring。
-    """
-    from .atomic_io import atomic_write_text
-
-    atomic_write_text(path, content, encoding=encoding)
-
-
-# ---------------------------------------------------------------------------
-# 默认 chain
-# ---------------------------------------------------------------------------
 def default_chain(
     transcriber: Transcriber,
     downloader: Optional[Downloader],
@@ -1614,6 +954,11 @@ def default_chain(
     v3.2.0b 的 ``asyncio.Pipeline`` 会直接拿这个 chain 然后
     ``asyncio.gather`` + ``asyncio.to_thread`` 包装。
     """
+    # AssembleStage/CleanupStage 2026-12-09 拆至独立模块; 函数体内运行时
+    # 导入, 避免模块级循环(两模块反向 import 本模块的基类)。
+    from .assemble_stage import AssembleStage
+    from .cleanup_stage import CleanupStage
+
     return [
         ParseSourceStage(),
         DownloadStage(downloader, downloader_getter),
@@ -1629,6 +974,59 @@ def default_chain(
     ]
 
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # 类型检查器可见的再导出声明
+    from .assemble_stage import AssembleStage
+    from .cleanup_stage import (
+        CLEANUP_REVIEW_HINT,
+        CleanupStage,
+        cleanup_after_success,
+        cleanup_intermediate_media,
+        print_cleanup_review_hint,
+        sweep_orphan_media,
+    )
+    from .cleanup_stage import (
+        _atomic_write_text as _atomic_write_text,
+    )
+    from .cleanup_stage import (
+        _build_llm_context as _build_llm_context,
+    )
+    from .cleanup_stage import (
+        _json_dump as _json_dump,
+    )
+
+_EXPORTED = frozenset(
+    {
+        "AssembleStage",
+        "CLEANUP_REVIEW_HINT",
+        "_json_dump",
+        "CleanupStage",
+        "_atomic_write_text",
+        "_build_llm_context",
+        "_cleanup_force_enabled",
+        "_history_media_for_source",
+        "_probe_source_alive",
+        "cleanup_after_success",
+        "cleanup_intermediate_media",
+        "print_cleanup_review_hint",
+        "sweep_orphan_media",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:  # PEP 562
+    if name == "AssembleStage":
+        from .assemble_stage import AssembleStage
+
+        return AssembleStage
+    if name in _EXPORTED:
+        from . import cleanup_stage
+
+        return getattr(cleanup_stage, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __all__ = [
     "PipelineContext",
     "PipelineCancelled",
@@ -1636,6 +1034,7 @@ __all__ = [
     "ParseSourceStage",
     "DownloadStage",
     "ExtractAudioStage",
+    "VocabDetectStage",
     "TranscribeStage",
     "AssembleStage",
     "CleanupStage",
@@ -1643,6 +1042,7 @@ __all__ = [
     "CLEANUP_REVIEW_HINT",
     "cleanup_after_success",
     "print_cleanup_review_hint",
+    "sweep_orphan_media",
     "default_chain",
     "URL_KINDS",
     "VIDEO_KINDS",

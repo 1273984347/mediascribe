@@ -522,7 +522,7 @@ class TestAssembleStage(unittest.TestCase):
         ctx = self._ctx()
         # v3.2.0e+: AssembleStage 改走 _atomic_write_text 而非 Path.write_text,
         # 测试契约相应更新。mock 该 helper 验证落盘调用。
-        with mock.patch("mediascribe.pipeline_stages._atomic_write_text") as wt:
+        with mock.patch("mediascribe.assemble_stage._atomic_write_text") as wt:
             ctx = s.run(ctx)
         self.assertIsNotNone(ctx.transcript_path)
         self.assertIsNotNone(ctx.metadata_path)
@@ -543,7 +543,7 @@ class TestAssembleStage(unittest.TestCase):
         from mediascribe.pipeline_stages import ResultValidationError
 
         with (
-            mock.patch("mediascribe.pipeline_stages._atomic_write_text") as write,
+            mock.patch("mediascribe.assemble_stage._atomic_write_text") as write,
             self.assertRaises(ResultValidationError) as exc,
         ):
             s.run(self._ctx())
@@ -558,7 +558,7 @@ class TestAssembleStage(unittest.TestCase):
         from mediascribe.pipeline_stages import ResultValidationError
 
         with (
-            mock.patch("mediascribe.pipeline_stages._atomic_write_text"),
+            mock.patch("mediascribe.assemble_stage._atomic_write_text"),
             self.assertRaises(ResultValidationError) as exc,
         ):
             s.run(ctx)
@@ -570,7 +570,7 @@ class TestAssembleStage(unittest.TestCase):
 
         with (
             mock.patch(
-                "mediascribe.pipeline_stages._atomic_write_text", side_effect=OSError("disk full")
+                "mediascribe.assemble_stage._atomic_write_text", side_effect=OSError("disk full")
             ),
             self.assertRaises(ResultWriteError) as exc,
         ):
@@ -581,7 +581,7 @@ class TestAssembleStage(unittest.TestCase):
         s = self._stage()
         ctx = self._ctx()
         ctx.engine_name = "whisperx"
-        with mock.patch("mediascribe.pipeline_stages._atomic_write_text"):
+        with mock.patch("mediascribe.assemble_stage._atomic_write_text"):
             ctx = s.run(ctx)
         self.assertEqual(ctx.result.engine, "whisperx")
         self.assertEqual(ctx.metadata["engine"], "whisperx")
@@ -591,7 +591,7 @@ class TestAssembleStage(unittest.TestCase):
         ctx = self._ctx()
         ctx.resource_notices = ["已降档 large-v3 → medium"]
         ctx.resource_degrade_reasons = ["model-degraded"]
-        with mock.patch("mediascribe.pipeline_stages._atomic_write_text"):
+        with mock.patch("mediascribe.assemble_stage._atomic_write_text"):
             ctx = s.run(ctx)
         self.assertEqual(ctx.metadata["resource_notices"], ["已降档 large-v3 → medium"])
         self.assertEqual(ctx.metadata["resource_degrade_reasons"], ["model-degraded"])
@@ -609,7 +609,7 @@ class TestAssembleStage(unittest.TestCase):
         )
         ctx.settings.model = "small"
         ctx.engine_name = "whisper"
-        with mock.patch("mediascribe.pipeline_stages._atomic_write_text"):
+        with mock.patch("mediascribe.assemble_stage._atomic_write_text"):
             ctx = s.run(ctx)
 
         self.assertEqual(

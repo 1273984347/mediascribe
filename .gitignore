@@ -134,3 +134,8 @@ docs/cli-screenshots/
 scripts/bench/*/results.json
 # 发布说明草稿在打 tag 时创建即可，不留正式分支
 GITHUB_RELEASE_*.md
+
+# MyPy 缓存（本地工具产物，未入 .gitignore 是历史漏网，2026-12-09 补）
+.mypy_cache/
+# AI 工具本地状态（superpowers SDD 工作区，2026-12-09 起归档至 archive/）
+.superpowers/

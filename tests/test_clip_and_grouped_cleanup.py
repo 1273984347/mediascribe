@@ -140,7 +140,7 @@ class TestGroupedCleanup:
 
         current_video = settings.downloads_dir / "douyin_123_merged.mp4"
         current_video.write_bytes(b"x")
-        with mock.patch("mediascribe.pipeline_stages._probe_source_alive", return_value=True):
+        with mock.patch("mediascribe.cleanup_stage._probe_source_alive", return_value=True):
             deleted = cleanup_intermediate_media(
                 settings,
                 current_audio,
@@ -178,7 +178,7 @@ class TestGroupedCleanup:
             ),
             encoding="utf-8",
         )
-        with mock.patch("mediascribe.pipeline_stages._probe_source_alive", return_value=True):
+        with mock.patch("mediascribe.cleanup_stage._probe_source_alive", return_value=True):
             deleted = cleanup_intermediate_media(settings, current_audio, source_url=url)
         assert {p.name for p in deleted} == {current_audio.name}
         assert old_audio.exists()  # 默认不归组（兼容旧行为）

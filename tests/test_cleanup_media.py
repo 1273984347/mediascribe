@@ -144,7 +144,7 @@ class TestSettingsFlag:
 class TestSourceReachabilityGate:
     def test_gone_source_blocks_deletion(self, settings, media, monkeypatch):
         monkeypatch.setattr(
-            "mediascribe.pipeline_stages._probe_source_alive", lambda url, timeout=5.0: False
+            "mediascribe.cleanup_stage._probe_source_alive", lambda url, timeout=5.0: False
         )
         deleted = cleanup_intermediate_media(
             settings, media["audio"], media["video"], source_url="https://example.com/v/1"
@@ -155,7 +155,7 @@ class TestSourceReachabilityGate:
     def test_indeterminate_source_blocks_deletion(self, settings, media, monkeypatch):
         # 离线/超时 → 无法判定 → 同样拒绝 (宁留勿删)
         monkeypatch.setattr(
-            "mediascribe.pipeline_stages._probe_source_alive", lambda url, timeout=5.0: None
+            "mediascribe.cleanup_stage._probe_source_alive", lambda url, timeout=5.0: None
         )
         deleted = cleanup_intermediate_media(
             settings, media["audio"], media["video"], source_url="https://example.com/v/1"
@@ -165,7 +165,7 @@ class TestSourceReachabilityGate:
 
     def test_alive_source_deletes_normally(self, settings, media, monkeypatch):
         monkeypatch.setattr(
-            "mediascribe.pipeline_stages._probe_source_alive", lambda url, timeout=5.0: True
+            "mediascribe.cleanup_stage._probe_source_alive", lambda url, timeout=5.0: True
         )
         deleted = cleanup_intermediate_media(
             settings, media["audio"], media["video"], source_url="https://example.com/v/1"
@@ -176,7 +176,7 @@ class TestSourceReachabilityGate:
         # 探测说挂了也不删不了 → force 跳过探测, 离线批量场景的阀门
         monkeypatch.setenv("MEDIASCRIBE_CLEANUP_FORCE", "1")
         monkeypatch.setattr(
-            "mediascribe.pipeline_stages._probe_source_alive",
+            "mediascribe.cleanup_stage._probe_source_alive",
             lambda url, timeout=5.0: (_ for _ in ()).throw(AssertionError("probe must not run")),
         )
         deleted = cleanup_intermediate_media(
@@ -186,7 +186,7 @@ class TestSourceReachabilityGate:
 
     def test_force_env_wide_vocabulary(self, settings, media, monkeypatch):
         monkeypatch.setattr(
-            "mediascribe.pipeline_stages._probe_source_alive", lambda url, timeout=5.0: False
+            "mediascribe.cleanup_stage._probe_source_alive", lambda url, timeout=5.0: False
         )
         for value in ("1", "true", "YES", "On"):
             monkeypatch.setenv("MEDIASCRIBE_CLEANUP_FORCE", value)
@@ -200,7 +200,7 @@ class TestSourceReachabilityGate:
     def test_local_source_no_probe(self, settings, media, monkeypatch):
         # 本地文件来源没有 URL — 不探测直接删 (离线主路径零网络依赖)
         monkeypatch.setattr(
-            "mediascribe.pipeline_stages._probe_source_alive",
+            "mediascribe.cleanup_stage._probe_source_alive",
             lambda url, timeout=5.0: (_ for _ in ()).throw(AssertionError("probe must not run")),
         )
         deleted = cleanup_intermediate_media(settings, media["audio"])
@@ -208,7 +208,7 @@ class TestSourceReachabilityGate:
 
     def test_nothing_deletable_no_probe(self, settings, monkeypatch):
         monkeypatch.setattr(
-            "mediascribe.pipeline_stages._probe_source_alive",
+            "mediascribe.cleanup_stage._probe_source_alive",
             lambda url, timeout=5.0: (_ for _ in ()).throw(AssertionError("probe must not run")),
         )
         assert (
