@@ -111,11 +111,16 @@ class TestRuntimeParity:
             t: [tuple(p) for p in pairs] for t, pairs in mod.CONTEXTUAL_TERMS.items()
         } == load_contextual_terms()
 
-    def test_qzg_prompt_preview_tail_has_core_nouns(self):
-        """易误识核心专名排串尾（U4 优先级规约）。"""
-        themed = get_prompt_terms(theme="qzg")
-        assert "建极绥猷" in themed[-60:]
-        assert "胤禛" in themed[-60:]
+    def test_qzg_prompt_terms_tail_has_core_nouns(self):
+        """易误识核心专名排数据尾（U4 优先级规约：数据序即注入优先序）。
+
+        注：不断言 get_prompt_terms 的运行时输出——它读用户态术语库，
+        CI/全新克隆上为空，依赖它会做出 machine-specific 测试
+        （2026-12-09 CI 实锤）。数据序即注入序（recency 反转规约）。"""
+        terms = load_prompt_terms_by_theme()["qzg"]
+        assert terms[-1] == "建极绥猷"
+        assert terms[-2] == "胤禛"
+        assert terms[-3] == "甄嬛传"
 
 
 class TestPackagingWiring:
