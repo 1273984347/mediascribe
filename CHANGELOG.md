@@ -45,6 +45,14 @@ precedence:
 
 ### Added
 
+- Qzg (甄嬛传/清宫) term catalog (2026-12-08): backfilled from the
+  星空《梦开始的地方》episode review (24:24, ~95 corrections) — theme
+  keywords + 26 prompt nouns + 37 SAFE pairs + 2 contextual pairs
+  (宜秀/竹西 are real place names, theme-gated). Also the first
+  production observation motivating term-level gating: the L2 gate
+  matched luding on a legitimate 康熙 mention and the phonetic
+  corrector replaced 四阿哥→阿珂 (reverted in review; audited via
+  metadata.phonetic_fixes).
 - Empty-terms prompt guard (2026-12-08): auto prompts no longer use the
   bare domain template when no term section is available. A bare 26-char
   education template deterministically collapses large-v3 into a
