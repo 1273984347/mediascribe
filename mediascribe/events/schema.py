@@ -63,10 +63,6 @@ class EventPrivacyError(ValueError):
     """Raised when an event property is outside the local privacy whitelist."""
 
 
-class EventRetentionError(RuntimeError):
-    """Raised when automatic local event recording is disabled."""
-
-
 def os_family() -> str:
     from ..platform_compat import get_os
 

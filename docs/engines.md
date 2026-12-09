@@ -49,6 +49,18 @@ For CPU-only hosts, `faster-whisper` is the standard choice. Use `whisperx`
 explicitly when word-level alignment or speaker diarization is required; its
 extra models and optional Hugging Face access are part of that opt-in path.
 
+!!! tip "Batched inference (`--batched`, opt-in)"
+    `--batched` (or the `batched` config key; batch archive: `--batched`)
+    decodes in batches with the same weights via faster-whisper's
+    `BatchedInferencePipeline`. Measured on an RTX 4060 (8 GB) with `small`
+    on the 179.8 s golden Chinese corpus: **~3.1x faster** (RTF 0.036 →
+    0.012), but character error rate rose from 9.8% to 13.4% — a
+    **structural** cost of chunk-decode independence (temperature, beam
+    size and batch size do not close the gap). It therefore stays
+    **opt-in** for throughput-first workflows (draft pass + human review).
+    Checkpoint sessions, resume slices and cross-check temperature sampling
+    automatically fall back to sequential on the same run.
+
 For **low-memory or GPU-less hosts** (e.g. 4 GB RAM laptops, VMs),
 `whisper-cpp` is an explicit low-memory option: it needs no PyTorch/CTranslate2,
 just the `whisper-cli` binary and a GGML weight file.

@@ -337,6 +337,7 @@ class TestTailGuardIntegration(unittest.TestCase):
                 "model": "small",
                 "device": "cpu",
                 "compute_type": "int8",
+                "batched": False,
                 "runtime_defaults": {
                     "temperature": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
                     "beam_size": 5,

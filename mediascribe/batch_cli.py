@@ -78,6 +78,18 @@ def build_parser(i18n_t) -> argparse.ArgumentParser:
         default=False,
         help=t("CLI_HELP_ALLOW_MODEL_DOWNLOAD"),
     )
+    parser.add_argument(
+        "--batched",
+        action="store_true",
+        default=False,
+        help=t("CLI_HELP_BATCHED"),
+    )
+    parser.add_argument(
+        "--prefetch-download",
+        action="store_true",
+        default=False,
+        help=t("CLI_HELP_PREFETCH_DOWNLOAD"),
+    )
     parser.add_argument("--config", metavar="FILE", help=t("CLI_HELP_CONFIG"))
     parser.add_argument("--log-level", default=None, choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     parser.add_argument("--no-cache", action="store_true", help=t("CLI_HELP_NO_CACHE"))
@@ -619,7 +631,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         def _transcribe_with_config(audio_path):
             return transcribe_audio(audio_path, config=config)
 
-        def _run_one(index: int, video: Dict):
+        def _run_one(index: int, video: Dict, pre_downloaded: Optional[Path] = None):
             started = time.time()
             result = process_single_video_safe(
                 video=video,
@@ -633,6 +645,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 log=log,
                 i18n_t=t,
                 platform_filter=platform_filter,
+                pre_downloaded_audio=pre_downloaded,
             )
             return result, time.time() - started, threading.current_thread().name
 
@@ -649,10 +662,33 @@ def main(argv: Optional[List[str]] = None) -> int:
                     result, task_time, worker_name = fut.result()
                     recorder.record(result, task_time, worker_name)
         else:
-            for i, video in enumerate(videos, 1):
-                print(tracker.render(f"{video['video_id']}"), end="", flush=True)
-                result, task_time, worker_name = _run_one(i, video)
-                recorder.record(result, task_time, worker_name)
+            # 冲刺 A1(2026-12-09): --prefetch-download 开启时, 转录当前
+            # 视频期间后台预取下一个(深度 1, 失败不缓存)。take() 与
+            # 枚举顺序严格一一对应(含被平台过滤的视频)。
+            prefetcher = None
+            if getattr(config, "prefetch_download", False) and len(videos) > 1:
+                prefetcher = _DownloadPrefetcher(
+                    videos[1:],
+                    download_dir=download_dir,
+                    config=config,
+                    get_media_url_fn=get_media_url_fast,
+                    download_media_fn=download_media_with_retry,
+                    platform_filter=platform_filter,
+                )
+                log.info(f"⏭️  {t('INFO_PREFETCH_ON')}")
+            try:
+                for i, video in enumerate(videos, 1):
+                    print(tracker.render(f"{video['video_id']}"), end="", flush=True)
+                    # 队列第 k 项 = 预取的第 k+1 个视频: 主循环第 1 个视频
+                    # 无预取项, 从第 2 个起逐个消费, 顺序严格对齐。
+                    pre_downloaded = (
+                        prefetcher.take(str(video["video_id"])) if prefetcher and i > 1 else None
+                    )
+                    result, task_time, worker_name = _run_one(i, video, pre_downloaded)
+                    recorder.record(result, task_time, worker_name)
+            finally:
+                if prefetcher is not None:
+                    prefetcher.stop()
 
         results = recorder.results
 
@@ -700,6 +736,85 @@ def main(argv: Optional[List[str]] = None) -> int:
         _close_browser_if_running()
 
 
+class _DownloadPrefetcher:
+    """workers=1 档的下载预取（``--prefetch-download``）。
+
+    当前视频转录期间，后台线程对**下一个**视频执行媒体URL解析+下载，
+    把网络等待与 GPU 转录重叠。深度固定为 1（有界队列）：至多多驻留
+    一份中间媒体，失败不缓存 —— 主路径按原语义重试并产出类型化失败，
+    故预取只可能提前成功，不可能改变任何一条结果路径。
+
+    RAM 纪律：预取会让浏览器进程与 ASR 同时驻留，内存紧张的机器
+    （U1 水位门控边缘）勿开 —— 这是它默认关闭的原因。
+    """
+
+    def __init__(
+        self,
+        videos: List[Dict],
+        *,
+        download_dir: Path,
+        config,
+        get_media_url_fn,
+        download_media_fn,
+        platform_filter: Optional[List[str]] = None,
+    ):
+        import queue as _queue
+
+        self._videos = videos
+        self._download_dir = download_dir
+        self._config = config
+        self._get_media_url_fn = get_media_url_fn
+        self._download_media_fn = download_media_fn
+        self._platform_filter = platform_filter
+        self._q: "_queue.Queue[tuple[str, Optional[Path]]]" = _queue.Queue(maxsize=1)
+        self._alive = True
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="prefetch-download")
+        self._thread.start()
+
+    def _prefetch_one(self, video: Dict) -> tuple[str, Optional[Path]]:
+        """预取单个视频; 任何失败都返回 None 交给主路径重试。"""
+        video_id = str(video["video_id"])
+        try:
+            video_url = video["url"]
+            if self._platform_filter and _detect_platform(video_url) not in self._platform_filter:
+                return video_id, None
+            media_url = self._get_media_url_fn(
+                video_url, headless=self._config.headless, timeout=self._config.max_wait_for_media
+            )
+            if not media_url:
+                return video_id, None
+            from mediascribe.security import check_url_safety, sanitize_filename
+
+            url_ok, _reason = check_url_safety(media_url)
+            if not url_ok:
+                return video_id, None
+            audio_path = self._download_dir / sanitize_filename(f"{video_id}.mp4")
+            ok = self._download_media_fn(
+                media_url, audio_path, max_retries=self._config.max_retries
+            )
+            return video_id, (audio_path if ok else None)
+        except Exception:  # noqa: BLE001 — 预取绝不影响主路径
+            return video_id, None
+
+    def _loop(self) -> None:
+        for video in self._videos:
+            if not self._alive:
+                break
+            self._q.put(self._prefetch_one(video))
+
+    def take(self, video_id: str) -> Optional[Path]:
+        """消费该视频的预取结果; 必须与枚举顺序严格一一对应。"""
+        try:
+            _got_id, path = self._q.get()
+        except Exception:  # pragma: no cover — get() 无超时不会抛
+            return None
+        return path
+
+    def stop(self) -> None:
+        """放弃剩余预取(失败收尾/提前退出时调用); 线程为 daemon, 不阻塞。"""
+        self._alive = False
+
+
 def process_single_video_safe(
     video: Dict,
     index: int,
@@ -712,12 +827,18 @@ def process_single_video_safe(
     log,
     i18n_t=None,
     platform_filter: Optional[List[str]] = None,
+    pre_downloaded_audio: Optional[Path] = None,
 ) -> Dict:
     """处理单个视频（带异常处理）。
 
     ``platform_filter`` 为 None 或空列表时处理所有平台。
     否则当 ``_detect_platform(video_url)`` 不在列表中时，
     返回 ``status="skipped"`` 的字典，不下载也不转录。
+
+    ``pre_downloaded_audio``: 下载预取（``--prefetch-download``）已落地的
+    音频路径。提供且文件在位时跳过媒体URL解析与下载两步（省一次串行
+    等待）；为 None 或文件缺失时走原路径（预取失败不缓存，主路径按
+    原语义重试并产出类型化失败）。
     """
     if i18n_t is None:
         # Late import to avoid circular issues
@@ -748,71 +869,78 @@ def process_single_video_safe(
         }
 
     try:
-        # 1. 获取媒体URL
-        media_url = get_media_url_fn(
-            video_url, headless=config.headless, timeout=config.max_wait_for_media
-        )
-        if not media_url:
-            log.error(i18n_t("ERROR_VIDEO_MEDIA", index=index, total=total, id=video_id))
-            return {
-                "video_id": video_id,
-                "url": video_url,
-                "platform": platform,
-                "status": "failed",
-                "stage": "media_url",
-            }
-
-        # 1.5 下载前安全检查（P2-7: security 工具接线）
-        from mediascribe.security import check_url_safety, sanitize_filename
-
-        url_ok, url_reason = check_url_safety(media_url)
-        if not url_ok:
-            log.warning(
-                i18n_t("WARN_URL_UNSAFE", video_id=video_id, url=media_url, reason=url_reason)
+        # 1+2. 媒体URL解析与下载 —— 下载预取命中时整段跳过
+        # (预取线程按同一 sanitize_filename 命名落地, 主路径零等待;
+        #  预取失败不缓存, 走原路径按原语义重试)
+        audio_path: Path
+        if pre_downloaded_audio is not None and pre_downloaded_audio.exists():
+            audio_path = pre_downloaded_audio
+        else:
+            # 1. 获取媒体URL
+            media_url = get_media_url_fn(
+                video_url, headless=config.headless, timeout=config.max_wait_for_media
             )
-            return {
-                "video_id": video_id,
-                "url": video_url,
-                "platform": platform,
-                "status": "failed",
-                "stage": "media_url",
-                "error": f"unsafe media url: {url_reason}",
-            }
+            if not media_url:
+                log.error(i18n_t("ERROR_VIDEO_MEDIA", index=index, total=total, id=video_id))
+                return {
+                    "video_id": video_id,
+                    "url": video_url,
+                    "platform": platform,
+                    "status": "failed",
+                    "stage": "media_url",
+                }
 
-        # 2. 下载（落地文件名过安全清洗，防路径穿越/非法字符）
-        audio_path = download_dir / sanitize_filename(f"{video_id}.mp4")
-        try:
-            ok = download_media_fn(media_url, audio_path, max_retries=config.max_retries)
-        except Exception as exc:
-            # P1-5: 下载异常按类别路由 —— gone(已删)/bot_wall(风控)/
-            # transient(网络) 由缓存与报告分别处理,不再是无类型异常
-            from mediascribe.downloaders.download_errors import classify_exception
+            # 1.5 下载前安全检查（P2-7: security 工具接线）
+            from mediascribe.security import check_url_safety, sanitize_filename
 
-            cls_err = classify_exception(exc)
-            from mediascribe.recovery import recovery_for_exception
+            url_ok, url_reason = check_url_safety(media_url)
+            if not url_ok:
+                log.warning(
+                    i18n_t("WARN_URL_UNSAFE", video_id=video_id, url=media_url, reason=url_reason)
+                )
+                return {
+                    "video_id": video_id,
+                    "url": video_url,
+                    "platform": platform,
+                    "status": "failed",
+                    "stage": "media_url",
+                    "error": f"unsafe media url: {url_reason}",
+                }
 
-            recovery = recovery_for_exception(cls_err)
-            log.error(i18n_t("ERROR_VIDEO_DOWNLOAD", index=index, total=total, id=video_id))
-            return {
-                "video_id": video_id,
-                "url": video_url,
-                "platform": platform,
-                "status": "failed",
-                "stage": "download",
-                "failure_class": cls_err.category,
-                "error_code": recovery["code"],
-                "recovery": recovery,
-                "error": str(exc),
-            }
-        if not ok:
-            log.error(i18n_t("ERROR_VIDEO_DOWNLOAD", index=index, total=total, id=video_id))
-            return {
-                "video_id": video_id,
-                "url": video_url,
-                "platform": platform,
-                "status": "failed",
-                "stage": "download",
-            }
+            # 2. 下载（落地文件名过安全清洗，防路径穿越/非法字符）
+            audio_path = download_dir / sanitize_filename(f"{video_id}.mp4")
+            try:
+                ok = download_media_fn(media_url, audio_path, max_retries=config.max_retries)
+            except Exception as exc:
+                # P1-5: 下载异常按类别路由 —— gone(已删)/bot_wall(风控)/
+                # transient(网络) 由缓存与报告分别处理,不再是无类型异常
+                from mediascribe.downloaders.download_errors import classify_exception
+
+                cls_err = classify_exception(exc)
+                from mediascribe.recovery import recovery_for_exception
+
+                recovery = recovery_for_exception(cls_err)
+                log.error(i18n_t("ERROR_VIDEO_DOWNLOAD", index=index, total=total, id=video_id))
+                return {
+                    "video_id": video_id,
+                    "url": video_url,
+                    "platform": platform,
+                    "status": "failed",
+                    "stage": "download",
+                    "failure_class": cls_err.category,
+                    "error_code": recovery["code"],
+                    "recovery": recovery,
+                    "error": str(exc),
+                }
+            if not ok:
+                log.error(i18n_t("ERROR_VIDEO_DOWNLOAD", index=index, total=total, id=video_id))
+                return {
+                    "video_id": video_id,
+                    "url": video_url,
+                    "platform": platform,
+                    "status": "failed",
+                    "stage": "download",
+                }
 
         # 3. 转录
         transcript_path = transcribe_fn(audio_path)

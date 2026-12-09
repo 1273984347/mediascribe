@@ -45,6 +45,35 @@ precedence:
 
 ### Added
 
+- Batched inference for faster-whisper (sprint A, 2026-12-09): opt-in
+  `--batched` flag (transcribe + batch archive) / `batched` config key
+  wraps the same weights in `BatchedInferencePipeline`. Measured on RTX
+  4060 (8 GB), small, golden 179.8 s zh corpus: ~3.1x faster (RTF 0.036
+  → 0.012) with a structural CER cost (+3.6pp) that neither temperature,
+  beam size nor batch size closes — so it stays opt-in. Checkpoint
+  sessions, resume slices and cross-check temperature sampling
+  automatically fall back to sequential; decode provenance records the
+  flag.
+- Download prefetch for single-worker batch archive (sprint A):
+  `--prefetch-download` / `prefetch_download` config runs a depth-1
+  bounded prefetch of the next video (media URL + download) while the
+  current one transcribes. Off by default (a background browser shares
+  RAM with ASR — interacts with the U1 water-mark gate); failures are
+  never cached, the main path retries with unchanged typed-failure
+  semantics.
+- Property-based test suite (sprint A3): `tests/test_properties.py`
+  (hypothesis, dev extra) pins four invariants — sanitize_filename never
+  emits separators/traversal, safe_join_path never escapes base, term
+  replacement is idempotent when no right contains a wrong, platform
+  fingerprints and TRUSTED_DOMAINS agree on generated URL variants, and
+  prompt injection respects its budget hard cap for any budget value.
+- Invariant anchor for the luding incident (sprint A4):
+  `tests/test_invariants.py` pins the desired "corrections must not
+  rewrite legal real words without attribution evidence" behaviour as a
+  strict xfail (flips to red once T5 term-level gating lands), plus a
+  non-xfail guard asserting the gate-layer activation semantics stay
+  untouched.
+
 - Term catalog data files (方案 A, 2026-12-09): all catalog data moved
   from the 983-line seed script literal to `mediascribe/terms/data/`
   (manifest + one JSON per work + general), shipped in the wheel and
@@ -186,6 +215,16 @@ precedence:
   merge and delivers the audio track directly (~75% smaller downloads for a
   transcription-only flow).
 - CLI stdio is line-buffered so background runs stream logs in real time.
+
+### Fixed
+
+- `safe_join_path` crashed with `OSError` on path components containing
+  NUL bytes instead of returning `None` (property-test counterexample,
+  sprint A3). Unbuildable paths are now reported as unsafe per contract.
+- Removed dead code found by vulture + reference scan (sprint A2):
+  `platform_compat.get_temp_dir` / `open_file_location`,
+  `model_weights.preflight_all`, `events.schema.EventRetentionError`
+  (zero references in product, scripts and tests).
 
 ### Changed
 

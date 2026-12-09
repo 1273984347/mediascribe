@@ -39,6 +39,7 @@ def get_transcriber(
     hf_token: Optional[str] = None,
     diarization: bool = False,
     allow_model_download: bool = False,
+    batched: bool = False,
 ) -> Transcriber:
     """Return a single transcriber instance by name."""
     if name is None:
@@ -52,7 +53,7 @@ def get_transcriber(
             allow_model_download=allow_model_download,
         )
     if name == "faster-whisper":
-        return FasterWhisperTranscriber(model=model, device=device)
+        return FasterWhisperTranscriber(model=model, device=device, batched=batched)
     if name == "whisper":
         return WhisperTranscriber(model=model)
     if name == "whisper-cpp":

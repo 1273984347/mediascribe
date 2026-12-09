@@ -545,6 +545,7 @@ class Pipeline:
             return FasterWhisperTranscriber(
                 model=resolved_model,
                 device=device,
+                batched=bool(getattr(settings, "batched", False)),
             )
         elif engine == "whisper-cpp":
             return WhisperCppTranscriber(

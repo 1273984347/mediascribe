@@ -121,6 +121,7 @@ class Settings:
         allow_model_download: bool = False,
         zh_simplify: Optional[bool] = None,
         prompt_theme: Optional[str] = None,
+        batched: bool = False,
         wait_resources: bool = False,
         wait_timeout_s: int = 1800,
     ):
@@ -230,6 +231,12 @@ class Settings:
             "MEDIASCRIBE_CLEANUP_MEDIA", ""
         ).lower() in ("1", "true", "yes", "on")
         self.allow_model_download = bool(allow_model_download)
+
+        # 极限工程冲刺 A1 (2026-12-09): faster-whisper 批量推理开关 —
+        # 同权重分批解码, 长音频吞吐显著高于逐段; checkpoint/resume/
+        # verify 温度采样路径自动回退单遍(见 transcribers/faster_whisper.py)。
+        # CLI --batched 或配置文件键 batched 同效。
+        self.batched = bool(batched)
 
         # U1 (2026-12-08 黄袍怪场复盘): 启动前资源水位门控 — 可用 RAM 低于
         # 模型档位地板(large-v3→6000MiB)时等待恢复而非直接熔断; CLI

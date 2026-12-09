@@ -190,7 +190,9 @@ class TestTranscriberPoolConfig:
         cfg = SimpleNamespace(whisper_model="medium", language="en")
         with patch("mediascribe.Pipeline") as pipe_cls, patch("mediascribe.Settings") as set_cls:
             pool = tmod.TranscriberPool(config=cfg)
-            set_cls.assert_called_once_with(model="medium", engine=None, allow_model_download=False)
+            set_cls.assert_called_once_with(
+                model="medium", engine=None, allow_model_download=False, batched=False
+            )
             pool.transcribe(Path("/tmp/a.wav"))
             args, kwargs = pipe_cls.return_value.transcribe.call_args
         assert kwargs.get("language") == "en"
@@ -201,7 +203,9 @@ class TestTranscriberPoolConfig:
 
         with patch("mediascribe.Pipeline") as pipe_cls, patch("mediascribe.Settings") as set_cls:
             pool = tmod.TranscriberPool()
-            set_cls.assert_called_once_with(model=None, engine=None, allow_model_download=False)
+            set_cls.assert_called_once_with(
+                model=None, engine=None, allow_model_download=False, batched=False
+            )
             pool.transcribe(Path("/tmp/a.wav"))
             _, kwargs = pipe_cls.return_value.transcribe.call_args
         assert kwargs.get("language") == "zh"
@@ -434,7 +438,9 @@ class TestBatchEngineField:
             mock.patch("mediascribe.Settings") as SetCls,
         ):
             tmod.TranscriberPool(config=cfg)
-        SetCls.assert_called_once_with(model=None, engine=None, allow_model_download=False)
+        SetCls.assert_called_once_with(
+            model=None, engine=None, allow_model_download=False, batched=False
+        )
 
     def test_batch_config_default_model_is_auto(self):
         from mediascribe.batch_config import BatchConfig

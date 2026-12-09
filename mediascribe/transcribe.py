@@ -44,6 +44,7 @@ class TranscriberPool:
             model=whisper_model,
             engine=engine,
             allow_model_download=allow_model_download,
+            batched=bool(getattr(config, "batched", False)),
         )
         self._language = language
         self.pipeline = Pipeline(self.settings)

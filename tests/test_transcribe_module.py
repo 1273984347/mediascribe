@@ -145,7 +145,9 @@ class TestTranscriberPoolEngine(unittest.TestCase):
             mock.patch("mediascribe.Settings") as SetCls,
         ):
             TranscriberPool(config=cfg)
-        SetCls.assert_called_once_with(model="small", engine="whisper", allow_model_download=False)
+        SetCls.assert_called_once_with(
+            model="small", engine="whisper", allow_model_download=False, batched=False
+        )
 
     def test_engine_default_stays_none_for_settings_resolution(self):
         from types import SimpleNamespace
@@ -158,7 +160,9 @@ class TestTranscriberPoolEngine(unittest.TestCase):
             mock.patch("mediascribe.Settings") as SetCls,
         ):
             TranscriberPool(config=cfg)
-        SetCls.assert_called_once_with(model=None, engine=None, allow_model_download=False)
+        SetCls.assert_called_once_with(
+            model=None, engine=None, allow_model_download=False, batched=False
+        )
 
     def test_model_download_authorization_passes_through(self):
         from types import SimpleNamespace
@@ -180,4 +184,5 @@ class TestTranscriberPoolEngine(unittest.TestCase):
             model="small",
             engine="whisper",
             allow_model_download=True,
+            batched=False,
         )

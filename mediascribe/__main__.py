@@ -164,6 +164,16 @@ _common_transcribe_opts.add_argument(
     help=t("CLI_HELP_ALLOW_MODEL_DOWNLOAD"),
 )
 _common_transcribe_opts.add_argument(
+    "--batched",
+    action="store_true",
+    default=argparse.SUPPRESS,
+    help=(
+        "faster-whisper 批量推理: 同权重分批解码, 长音频吞吐显著高于逐段。"
+        "checkpoint 续跑/resume 切片/交叉校对采样路径自动回退单遍, 行为不变。"
+        "配置文件键 batched 同效"
+    ),
+)
+_common_transcribe_opts.add_argument(
     "--wait-resources",
     action="store_true",
     default=argparse.SUPPRESS,
@@ -469,6 +479,7 @@ def _settings_from_args(args, file_cfg: dict) -> Settings:
         or bool(file_cfg.get("cleanup_media", False)),
         allow_model_download=bool(getattr(args, "allow_model_download", False))
         or bool(file_cfg.get("allow_model_download", False)),
+        batched=bool(getattr(args, "batched", False)) or bool(file_cfg.get("batched", False)),
         # U1 (2026-12-08): --wait-resources / --wait-timeout — 纯 CLI 旗标
         # (不入配置文件/环境变量, 资源等待是一次性运行决策)
         wait_resources=bool(getattr(args, "wait_resources", False)),

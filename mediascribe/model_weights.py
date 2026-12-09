@@ -43,7 +43,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from .i18n import t
 
@@ -290,11 +290,6 @@ def ensure_model_ready(engine: str, model: str, *, allow_download: bool = False)
     if engine == ENGINE_WHISPER_CPP or not allow_download:
         raise ModelNotReadyError(status)
     return status
-
-
-def preflight_all() -> Dict[Tuple[str, str], WeightStatus]:
-    """Scan weight readiness for every known pair (used by doctor / packaging)."""
-    return {pair: check_weights(*pair) for pair in known_weight_pairs()}
 
 
 def missing_hint(engine: str, model: str) -> str:

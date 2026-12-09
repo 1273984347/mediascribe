@@ -67,6 +67,13 @@ class BatchConfig:
     # 显式 "whisper"/"faster-whisper"/"whisperx"/"whisper-cpp" 强制指定。
     engine: Optional[str] = None
     allow_model_download: bool = False
+    # 极限工程冲刺 A1(2026-12-09): faster-whisper 批量推理开关(同权重
+    # 分批解码, checkpoint/resume/温度采样路径自动回退单遍)。
+    batched: bool = False
+    # 极限工程冲刺 A1(2026-12-09): workers=1 下载预取 —— 当前视频转录
+    # 期间后台预取下一视频(媒体URL+下载)。默认关: 转录期间多驻留一个
+    # 浏览器进程耗内存, 与 RAM 水位门控(U1)叠加可能压穿熔断线。
+    prefetch_download: bool = False
 
     # 输出配置
     output_dir: str = "output"
@@ -168,6 +175,10 @@ class BatchConfig:
             self.engine = args.engine
         if getattr(args, "allow_model_download", False):
             self.allow_model_download = True
+        if getattr(args, "batched", False):
+            self.batched = True
+        if getattr(args, "prefetch_download", False):
+            self.prefetch_download = True
         if getattr(args, "log_level", None):
             self.log_level = args.log_level
         return self

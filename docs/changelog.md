@@ -41,6 +41,13 @@ summary; for the full per-commit history see GitHub.
   builder now omits the domain template entirely, and the engine falls back
   to the neutral simplified-zh guidance — the same no-injection prompt
   `verify` uses, validated on the same audio.
+* **Opt-in batched inference + download prefetch (sprint A, 2026-12-09)**:
+  `--batched` decodes faster-whisper in batches (~3.1x faster, structural
+  CER cost — stays opt-in); `--prefetch-download` overlaps the next
+  batch-archive download with the current transcription (off by default,
+  RAM-share caution). Property-based tests now pin filename/path-safety,
+  replacement idempotency and domain-table consistency; the property run
+  also surfaced and fixed a `safe_join_path` NUL-byte crash.
 * See the repo-root `CHANGELOG.md` (`[Unreleased]`) for the full per-batch
   history (2026-12-06 → 12-08).
 

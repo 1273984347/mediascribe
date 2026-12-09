@@ -289,6 +289,37 @@ Environment variables:
         "zh": "允许下载缺失的模型权重（不会上传转录内容）",
     }
 
+    CLI_HELP_BATCHED = {
+        "en": (
+            "faster-whisper batched inference: decode in batches with the same "
+            "weights, much higher throughput on long audio. Checkpoint resume, "
+            "slice resume and cross-check sampling paths automatically fall back "
+            "to sequential"
+        ),
+        "zh": (
+            "faster-whisper 批量推理：同权重分批解码，长音频吞吐显著提升。"
+            "checkpoint 续跑/resume 切片/交叉校对采样路径自动回退单遍"
+        ),
+    }
+
+    CLI_HELP_PREFETCH_DOWNLOAD = {
+        "en": (
+            "Prefetch the next video (media URL + download) in the background "
+            "while the current one transcribes (single-worker mode). Costs "
+            "extra RAM for a background browser during ASR - do not combine "
+            "with tight-memory large-model runs"
+        ),
+        "zh": (
+            "单 worker 模式下，当前视频转录期间后台预取下一视频（媒体URL+下载）。"
+            "转录期间多驻留一个浏览器进程耗内存 —— 内存紧张的大模型跑批勿开"
+        ),
+    }
+
+    INFO_PREFETCH_ON = {
+        "en": "Download prefetch on: next video fetched while current one transcribes",
+        "zh": "下载预取已开启：当前视频转录期间后台预取下一视频",
+    }
+
     CLI_HELP_CACHE_DIR = {
         "en": "Persistent download cache directory (default: MEDIASCRIBE_CACHE_DIR or platform cache)",
         "zh": "持久下载缓存目录（默认：MEDIASCRIBE_CACHE_DIR 或平台缓存目录）",

@@ -127,11 +127,17 @@ def sanitize_filename(name: str, max_length: int = 200) -> str:
 
     # 1) 长度上限 + 扩展名保留：在原始字符串上计算，避免 ``safe_filename`` 的
     #    200 截断提前吞掉扩展名（既有测试依赖此行为）。
+    #    扩展名+分隔符本身超过 max_length 时放弃保护改硬截断——保护分支
+    #    在该病态参数下会产出比截断更长的输出（property 反例，冲刺 A3：
+    #    '.00000000' @ max_length=1 曾返回 8 字符）。
     if max_length and len(name) > max_length:
         if "." in name:
             base, ext = name.rsplit(".", 1)
-            base = base[: max(0, max_length - len(ext) - 1)]
-            name = f"{base}.{ext}"
+            if len(ext) + 1 <= max_length:
+                base = base[: max(0, max_length - len(ext) - 1)]
+                name = f"{base}.{ext}"
+            else:
+                name = name[:max_length]
         else:
             name = name[:max_length]
 
@@ -157,10 +163,17 @@ def safe_join_path(base: Path, *parts: str) -> Optional[Path]:
         *parts: Path components to join
 
     Returns:
-        Joined path or None if traversal detected
+        Joined path or None if traversal detected. Also ``None`` when the
+        target cannot be constructed at all (e.g. NUL bytes in a component
+        raise ``OSError``) — an unbuildable path is an unsafe path
+        (property-test counterexample, sprint A3 2026-12-09).
     """
     base = base.resolve()
-    target = base.joinpath(*parts).resolve()
+    try:
+        target = base.joinpath(*parts).resolve()
+    except (OSError, ValueError):
+        # NUL 字节等非法路径成分: 无法构造合法目标 == 不安全
+        return None
 
     # Check that target is within base
     try:

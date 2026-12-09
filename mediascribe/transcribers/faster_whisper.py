@@ -49,6 +49,21 @@ logger = logging.getLogger(__name__)
 _TAIL_GAP_THRESHOLD = 30.0  # 末段结束距音频末尾超过该秒数视为尾部缺失
 _TAIL_REWIND_SECONDS = 10.0  # 补录切片向前回退量, 保证衔接处有上下文
 
+# 批量推理(BatchedInferencePipeline)的 batch_size。8 在 8GB 显存卡上
+# 对 large-v3/int8_float16 有充足余量, 对 small 及以下更无压力;
+# RTF 收益随 batch 增大趋平, 8 是收益/显存的保守交点。
+_BATCHED_SIZE = 8
+
+
+def _new_batched_pipeline(model: Any) -> Any:
+    """构建 ``BatchedInferencePipeline`` 轻包装(无权重拷贝)。
+
+    独立模块级函数仅为可测性: 测试 monkeypatch 此符号注入假管线。
+    """
+    from faster_whisper import BatchedInferencePipeline
+
+    return BatchedInferencePipeline(model=model)
+
 
 def _probe_duration_seconds(path: Path) -> Optional[float]:
     """ffprobe 探测媒体时长(秒); 不可用时返回 None, 守卫静默跳过。
@@ -271,6 +286,12 @@ class FasterWhisperTranscriber(Transcriber):
         自适应（CUDA→``int8_float16``，CPU→``int8``）。
     vad_filter : bool
         是否启用 VAD 滤波过滤静音段。默认 ``True``。
+    batched : bool
+        是否启用批量推理（``BatchedInferencePipeline``，faster-whisper
+        同权重分批解码，长音频吞吐显著高于逐段）。默认 ``False``。
+        满足任一条件时**该次调用自动回退单遍**：checkpoint 会话（词级
+        合并路径）、resume 切片、verify 多档温度采样（主稿/对照稿需
+        解码级独立）。
     """
 
     name = "faster-whisper"
@@ -282,18 +303,55 @@ class FasterWhisperTranscriber(Transcriber):
         *,
         compute_type: Optional[str] = None,
         vad_filter: bool = True,
+        batched: bool = False,
     ):
         self.model_name = model
         self.device = device or "cpu"
         self.compute_type = compute_type or _resolve_compute_type(self.device)
         self.vad_filter = vad_filter
+        self.batched = bool(batched)
         self._model: Any = None
+        self._batched_pipeline: Any = None
 
     def _ensure_model(self) -> Any:
         """懒加载 / 取缓存模型。"""
         if self._model is None:
             self._model = _get_cached_model(self.model_name, self.device, self.compute_type)
         return self._model
+
+    def _use_batched(
+        self,
+        checkpoint_session: Optional[CheckpointSession],
+        resume_start: Optional[float],
+        temperature: Optional[Any],
+    ) -> bool:
+        """批量推理资格判定: 开关开启且不触及三条未验证路径。
+
+        回退是**静默**的(仅日志), 行为永远正确优先于速度:
+        - checkpoint 会话: 词级几何合并按流式段边界设计, 批量路径未验证;
+        - resume 切片: clip_timestamps 语义未在批量路径验证;
+        - temperature 多档: verify 对照采样需要与主稿解码级独立,
+          且批量模式的温度回退调度与逐段不同。
+        """
+        if not self.batched:
+            return False
+        if checkpoint_session is not None:
+            logger.info("批量推理本次回退单遍: checkpoint 会话路径未验证")
+            return False
+        if resume_start is not None:
+            logger.info("批量推理本次回退单遍: resume 切片路径未验证")
+            return False
+        if temperature is not None:
+            logger.info("批量推理本次回退单遍: verify 温度采样需与主稿解码独立")
+            return False
+        logger.info("启用批量推理: batch_size=%d", _BATCHED_SIZE)
+        return True
+
+    def _get_batched_pipeline(self, model: Any) -> Any:
+        """惰性构建并复用批量管线(轻包装, 每实例只建一次)。"""
+        if self._batched_pipeline is None:
+            self._batched_pipeline = _new_batched_pipeline(model)
+        return self._batched_pipeline
 
     def prepare(self, **kwargs) -> Any:
         return self._ensure_model()
@@ -316,6 +374,7 @@ class FasterWhisperTranscriber(Transcriber):
             "initial_prompt": initial_prompt,
             "vad_filter": self.vad_filter,
             "vad_parameters": {"min_silence_duration_ms": 500},
+            "batched": self.batched,
             "runtime_defaults": {
                 "temperature": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
                 "beam_size": 5,
@@ -370,7 +429,11 @@ class FasterWhisperTranscriber(Transcriber):
             if duration is None or duration <= resume_start:
                 raise ValueError("resume window is outside the audio timeline")
             transcribe_kwargs["clip_timestamps"] = [resume_start, duration]
-        segments, info = model.transcribe(str(audio_path), **transcribe_kwargs)
+        backend: Any = model
+        if self._use_batched(checkpoint_session, resume_start, temperature):
+            backend = self._get_batched_pipeline(model)
+            transcribe_kwargs["batch_size"] = _BATCHED_SIZE
+        segments, info = backend.transcribe(str(audio_path), **transcribe_kwargs)
 
         seg_list = []
         text_parts = []
