@@ -149,6 +149,15 @@ dev = [
     "pypinyin>=0.44.0",
     # property-based tests (tests/test_properties.py) — 冲刺 A3 (2026-12-09)
     "hypothesis>=6.100",
+    # 构建后端按 build-system.requires 原样镜像：tests/test_terms_loader.py
+    # 用 `pip wheel --no-build-isolation` 离线构建，用的是测试解释器里
+    # 能 import 到的那一份。此前只靠运气成立——push 的 CI 格因 torch 2.15
+    # 恰好要求 setuptools>=77.0.3 而通过，nightly 装 whisperx 时 torch 钉在
+    # 2.8，runner 自带的 setuptools 65 原样留下，同一提交连续红
+    # （run 48317139340 / 48588508464）。一致性由
+    # test_dev_extra_mirrors_build_requirements 钉住。
+    "setuptools>=77.0",
+    "wheel",
 ]
 test = [
     "pytest>=7.4.0",
