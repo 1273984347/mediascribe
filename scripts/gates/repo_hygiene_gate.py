@@ -1,25 +1,31 @@
 #!/usr/bin/env python3
-"""公开仓库纯净度门禁 — 自动检测 tracked 文件中的本机特征与私有内容。
+"""Repository hygiene gate: no machine-specific or private content in tracked files.
 
-2026-12-07 全仓库内容审计后, 用户要求「以后自动检测」: 公开仓库只保留
-项目必要内容, 其他用户必须全新克隆即用。本门禁在两处自动执行:
+After the content audit of 2026-12-07 the owner asked for this to be detected
+automatically from then on: the public repository keeps only what the project
+needs, and a fresh clone must work for anyone. The gate runs in two places:
 
-1. pre-push 门禁 (scripts/gates/pre_push_gate.py) — 本机每次推送前;
-2. CI lint job (.github/workflows/test.yml) — 覆盖从其他环境推送的情况。
+1. the pre-push gate (``scripts/gates/pre_push_gate.py``) — before every push
+   from this machine;
+2. the CI lint job (``.github/workflows/test.yml``) — for pushes from anywhere
+   else.
 
-检测两类内容 (只看 tracked 文件, .gitignore 之外的东西本来就不在库):
+Two kinds of content are checked, in tracked files only (whatever .gitignore
+covers is not in the repository to begin with):
 
-A. 路径规则 — output 产物 / archive / site / web-workspace / cookies /
-   本地 config / .env / docs 报告与截图 / bench results / 发布草稿 /
-   AI 工具状态 / __pycache__ / 媒体文件(fixture 白名单外) / models / 日志;
-B. 内容规则 — 真实用户名的 Windows 用户目录、本仓库检出绝对路径
-   (如 D:/MediaScribe)、file:// 本地 URI、脱离 github.com URL 语境的
-   账号数字 ID、常见密钥形态。
+A. Path rules — output artifacts / archive / site / web-workspace / cookies /
+   local config / .env / reports and screenshots under docs / bench results /
+   release drafts / AI-tool state / __pycache__ / media files (outside the
+   fixture allow-list) / models / logs;
+B. Content rules — a Windows user directory with a real user name, this
+   checkout's absolute path, ``file://`` URIs, the account's numeric ID outside
+   a github.com URL, and common secret shapes.
 
-占位符(<user>/<u>)与 tests/fixtures 白名单不误伤; 密钥类命中只报位置
-不回显内容。任何命中即非零退出。
+Placeholders (``<user>``, ``<u>``) and the ``tests/fixtures`` allow-list are not
+flagged; a secret finding reports the location only, never the content. Any
+finding makes the exit code non-zero.
 
-用法:
+Usage:
     python scripts/gates/repo_hygiene_gate.py
 """
 
@@ -142,7 +148,7 @@ def _content_allowed(path: str, kind: str) -> bool:
 
 @dataclass(frozen=True)
 class Violation:
-    """一条纯净度命中。secret 类 detail 只含位置与种类, 不回显内容。"""
+    """One finding. For a secret, ``detail`` names the location and kind only, never the content."""
 
     kind: str
     path: str
@@ -155,7 +161,7 @@ class Violation:
 
 
 def check_path(path: str) -> Violation | None:
-    """检查单个 tracked 路径(posix 斜杠), 命中返回 Violation。"""
+    """Check one tracked path (POSIX separators); return a Violation when a rule matches it."""
     norm = path.replace("\\", "/")
     for allow_kind, allow_re in PATH_ALLOWLIST:
         if allow_kind and allow_re.search(norm):
@@ -167,7 +173,7 @@ def check_path(path: str) -> Violation | None:
 
 
 def check_line(path: str, line_no: int, text: str) -> list[Violation]:
-    """检查单行文本内容, 返回全部命中(通常 0 或 1 条)。"""
+    """Check one line of text; return every finding in it (usually none or one)."""
     violations: list[Violation] = []
 
     # 账号数字 ID 脱离 github URL 语境 = 本地笔记泄入; 合法形态 =
@@ -203,7 +209,7 @@ def _is_binary(data: bytes) -> bool:
 
 
 def scan_repo(root: Path = ROOT) -> list[Violation]:
-    """扫描 root 下全部 tracked 文件, 返回命中列表(空 = 干净)。"""
+    """Scan every tracked file under ``root``; return the findings (empty means clean)."""
     proc = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z"],
         capture_output=True,
@@ -233,7 +239,30 @@ def scan_repo(root: Path = ROOT) -> list[Violation]:
     return violations
 
 
+def _forgiving_console() -> None:
+    """Let the status lines out even where the console cannot show ✅.
+
+    On Windows without UTF-8 mode, redirected or piped output uses the ANSI
+    code page — GBK on Chinese systems — which has no such character. The gate
+    then died with UnicodeEncodeError on its own status line: a clean tree
+    came out as a failed gate, with a traceback that named no finding.
+    Unencodable characters are written as escapes instead.
+
+    The same function stands in the other gate scripts; they share no module
+    on purpose, because each must run on the standard library alone.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(errors="backslashreplace")
+        except (ValueError, OSError):  # not a text wrapper this process owns
+            pass
+
+
 def main(argv: list[str]) -> int:
+    _forgiving_console()
     violations = scan_repo()
     if violations:
         print(f"❌ 公开仓库纯净度门禁: {len(violations)} 处命中 — 全新克隆即用状态被破坏\n")

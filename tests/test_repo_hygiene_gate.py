@@ -8,6 +8,7 @@ tracked 文件不得含本机特征(用户名/绝对路径/内部产物/密钥),
 from __future__ import annotations
 
 import importlib.util
+import io
 import sys
 from pathlib import Path
 
@@ -158,6 +159,36 @@ class TestWiring:
     def test_ci_lint_job_runs_hygiene(self) -> None:
         wf = (ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8")
         assert "repo_hygiene_gate.py" in wf
+
+
+# ---------------------------------------------------------------------------
+# 控制台编码 — 门禁不能死在自己的状态符号上
+# ---------------------------------------------------------------------------
+class TestConsoleEncoding:
+    """2026-12-13 实锤: 没设 PYTHONUTF8 的中文 Windows 上, 输出一被重定向/走
+    管道, Python 拿到的 stdout 就是 GBK —— 没有 ✅/❌。门禁于是死在自己的
+    第一行状态输出上: 干净的仓库被报成「门禁失败」, traceback 里没有任何检查项。"""
+
+    @pytest.mark.parametrize("has_violation", [False, True])
+    def test_the_verdict_gets_out_whatever_the_console_can_show(
+        self, monkeypatch, has_violation
+    ) -> None:
+        violations = (
+            [Violation(kind="output-artifacts", path="output/x.md", line=None, detail="d")]
+            if has_violation
+            else []
+        )
+        monkeypatch.setattr(repo_hygiene_gate, "scan_repo", lambda *args, **kwargs: violations)
+        buffer = io.BytesIO()
+        monkeypatch.setattr(
+            sys, "stdout", io.TextIOWrapper(buffer, encoding="gbk", write_through=True)
+        )
+
+        assert repo_hygiene_gate.main([]) == (1 if has_violation else 0)
+
+        text = buffer.getvalue().decode("gbk")
+        assert ("\\u274c" if has_violation else "\\u2705") in text, "the symbol becomes an escape"
+        assert "公开仓库纯净度门禁" in text, "while the words stay readable"
 
 
 def test_violation_str_contains_path_and_kind() -> None:
