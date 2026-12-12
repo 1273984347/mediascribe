@@ -44,7 +44,6 @@ ALWAYS_ON = [
     "pytest (unit selection)",
 ]
 DOCS_STEP = "mkdocs build --strict"
-DOCKER_STEP = "docker build"
 
 
 class Tools:
@@ -55,8 +54,6 @@ class Tools:
         self.failing: set[str] = set()
         self.changed: set[str] | None = set()
         self.modules: set[str] = {"bandit", "mkdocs"}
-        self.docker: str | None = None
-        self.removed_images: list[str] = []
 
     @property
     def labels(self) -> list[str]:
@@ -77,10 +74,6 @@ def tools(monkeypatch) -> Tools:
     monkeypatch.setattr(pre_push_gate, "_run", fake.run)
     monkeypatch.setattr(pre_push_gate, "changed_paths", lambda: fake.changed)
     monkeypatch.setattr(pre_push_gate, "_module_available", lambda name: name in fake.modules)
-    monkeypatch.setattr(pre_push_gate, "_docker", lambda: fake.docker)
-    monkeypatch.setattr(
-        pre_push_gate, "remove_built_image", lambda docker: fake.removed_images.append(docker)
-    )
     return fake
 
 
@@ -298,54 +291,6 @@ def test_the_docs_build_is_strict_and_can_be_skipped(tools):
 
 
 # ---------------------------------------------------------------------------
-# the docker build
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("path", pre_push_gate.DOCKER_INPUTS)
-def test_changed_image_inputs_are_pointed_at_without_building(tools, capsys, path):
-    """Building takes minutes and installs torch; it never happens unasked."""
-    tools.changed = {path}
-    assert pre_push_gate.main([]) == 0
-    assert DOCKER_STEP not in tools.labels
-    out = capsys.readouterr().out
-    assert "--docker" in out
-    assert "CI" in out
-
-
-def test_untouched_image_inputs_stay_quiet(tools, capsys):
-    tools.changed = {"mediascribe/browser.py", "docs/index.md"}
-    assert pre_push_gate.main([]) == 0
-    assert "=== docker ===" not in capsys.readouterr().out
-
-
-def test_docker_on_the_machine_does_not_mean_a_build(tools):
-    tools.docker = "/usr/bin/docker"
-    assert pre_push_gate.main([]) == 0
-    assert DOCKER_STEP not in tools.labels
-
-
-def test_asked_for_the_image_is_built_and_its_tag_dropped(tools):
-    tools.docker = "/usr/bin/docker"
-    assert pre_push_gate.main(["--docker"]) == 0
-    assert tools.args_by_label[DOCKER_STEP] == [
-        "/usr/bin/docker",
-        "build",
-        "-t",
-        pre_push_gate.DOCKER_TAG,
-        str(pre_push_gate.ROOT),
-    ]
-    assert tools.removed_images == ["/usr/bin/docker"]
-
-
-def test_asked_for_without_docker_it_says_so_and_fails(tools, capsys):
-    tools.docker = None
-    assert pre_push_gate.main(["--docker"]) == 1
-    assert DOCKER_STEP not in tools.labels
-    assert "--docker" in capsys.readouterr().out
-
-
-# ---------------------------------------------------------------------------
 # what counts as "changed"
 # ---------------------------------------------------------------------------
 
@@ -509,13 +454,9 @@ class TestWiring:
             pre_push_gate.BANDIT_ARGS
         )
 
-    @pytest.mark.parametrize(
-        ("workflow", "inputs"),
-        [("docs.yml", pre_push_gate.DOCS_INPUTS), ("docker.yml", pre_push_gate.DOCKER_INPUTS)],
-    )
-    def test_conditional_steps_use_the_ci_trigger_paths(self, workflow, inputs):
+    def test_conditional_steps_use_the_ci_trigger_paths(self):
         """If CI builds it on a path, the gate must look at the same path."""
-        triggers = _workflow(workflow)[True]
+        triggers = _workflow("docs.yml")[True]
         for event in ("push", "pull_request"):
             paths = tuple(path.rstrip("*") for path in triggers[event]["paths"])
-            assert paths == inputs, f"{workflow}: {event} paths differ from the gate"
+            assert paths == pre_push_gate.DOCS_INPUTS, f"{event} paths differ from the gate"

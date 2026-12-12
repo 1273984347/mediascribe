@@ -57,8 +57,7 @@ format:
     {{python}} -m ruff format .
 
 # Pre-push gate: CI's checks run locally first — hygiene, actionlint, lint,
-# bandit, fast pytest (scripts/gates/pre_push_gate.py); add --docker after
-# changing the Dockerfile or the dependency declarations to build the image too
+# bandit, fast pytest (scripts/gates/pre_push_gate.py)
 gate:
     {{python}} scripts/gates/pre_push_gate.py
 

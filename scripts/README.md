@@ -102,7 +102,7 @@
 
 | 脚本 | 用途 |
 |---|---|
-| `gates/pre_push_gate.py` | pre-push 门禁（2026-10-03）：与 CI 同参，任何失败非零退出——纯净度 + actionlint + ruff/mypy + bandit + 快速测试；文档输入有变更时加跑 `mkdocs build --strict`（产物进临时目录）；Dockerfile/依赖声明有变更时提示可加 `--docker` 先在本机构建镜像。缺工具会明说哪一步没检查，不静默跳过。`python scripts/gates/pre_push_gate.py`；亦可用 `just push` / `make push` 一键过门禁后推送。详见 `docs/ci-matrix.md`「The local gate」 |
+| `gates/pre_push_gate.py` | pre-push 门禁（2026-10-03）：与 CI 同参，任何失败非零退出——纯净度 + actionlint + ruff/mypy + bandit + 快速测试；文档输入有变更时加跑 `mkdocs build --strict`（产物进临时目录）。docker 不进门禁（镜像构建由 CI 的 docker 工作流在其输入变更时承担）。缺工具会明说哪一步没检查，不静默跳过。`python scripts/gates/pre_push_gate.py`；亦可用 `just push` / `make push` 一键过门禁后推送。详见 `docs/ci-matrix.md`「The local gate」 |
 | `gates/actionlint_gate.py` | workflow 文件门禁（2026-12-13）：用 actionlint 检查 `.github/workflows/`。workflow 自身写错会让 GitHub 一个 job 都不启动就判失败，CI 内部抓不到，只有它能在推送前拦下。PATH 上有 actionlint 就直接用；否则按钉死的版本下载官方 release、比对 SHA-256 后装到用户缓存目录（仓库外），只用标准库。pre-push 门禁 + CI lint job 各挂一道；`python scripts/gates/actionlint_gate.py` 可单独跑 |
 | `gates/repo_hygiene_gate.py` | 公开仓库纯净度检测（2026-12-08）：tracked 文件不得含本机特征/私有内容/密钥形态，守住「全新克隆即用」。pre-push 门禁第一步 + CI lint job 各挂一道；`python scripts/gates/repo_hygiene_gate.py` 可单独跑 |
 

@@ -13,21 +13,21 @@ does not stop the ones after it, so one run shows everything that needs fixing.
     3. bandit          same target, exclusions and threshold as the CI bandit
                        workflow
     4. mkdocs --strict only when the inputs of the CI docs workflow changed
-    5. docker build    only with ``--docker``; otherwise the gate just says
-                       that the CI docker workflow will build the image
-    6. pytest fast suite, same selection as the CI unit job
+    5. pytest fast suite, same selection as the CI unit job
 
-Steps 1, 3 and 5 were added on 2026-12-13. Of the 65 failed CI runs between
-2026-09-10 and 2026-12-12, ten failed on checks the local gate never made:
+Steps 1 and 3 were added on 2026-12-13. Of the 65 failed CI runs between
+2026-09-10 and 2026-12-12, eight failed on checks the local gate never made:
 five never started a job because GitHub rejected the workflow file, three on
-real bandit findings, two on a Dockerfile regression. Step 4 is here for the
-same reason — the docs workflow builds with ``--strict``, and a page missing
-from the navigation fails it — not because docs builds failed in that period.
+real bandit findings. Two more failed on a Dockerfile regression, and that
+one stays CI's job: the docker workflow builds the image whenever its inputs
+change, and a minutes-long, multi-GB build has no place in a per-push gate.
+Step 4 is here for the same reason — the docs workflow builds with
+``--strict``, and a page missing from the navigation fails it — not because
+docs builds failed in that period.
 
 Usage:
     python scripts/gates/pre_push_gate.py              # everything
     python scripts/gates/pre_push_gate.py --no-test    # everything but pytest
-    python scripts/gates/pre_push_gate.py --docker     # also build the image
 
     --no-hygiene, --no-actionlint, --no-lint, --no-bandit, --no-docs, --no-test
         leave that step out (``--no-lint`` covers actionlint, ruff and mypy).
@@ -43,7 +43,6 @@ Hooking it into git (either):
 from __future__ import annotations
 
 import importlib.util
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,20 +76,6 @@ BANDIT_ARGS = [
 # Inputs of the docs workflow (.github/workflows/docs.yml, push paths). An
 # entry ending in a slash is a directory and covers everything below it.
 DOCS_INPUTS = ("docs/", "mkdocs.yml", "requirements-docs.txt", ".github/workflows/docs.yml")
-
-# Inputs of the docker workflow (.github/workflows/docker.yml, push paths).
-DOCKER_INPUTS = (
-    "Dockerfile",
-    "docker-compose.yml",
-    "pyproject.toml",
-    "requirements.txt",
-    ".dockerignore",
-    ".github/workflows/docker.yml",
-)
-
-# The image is built to prove it can be, not to be kept: the tag is removed
-# afterwards and the layers stay in docker's build cache.
-DOCKER_TAG = "mediascribe:pre-push-gate"
 
 # Where to look for the commit the current branch diverged from, in order.
 UPSTREAM_FALLBACKS = ("@{upstream}", "origin/main", "main")
@@ -197,16 +182,6 @@ def _module_available(name: str) -> bool:
     return importlib.util.find_spec(name) is not None
 
 
-def _docker() -> str | None:
-    """Path of the docker executable, or None. A named seam, like ``_module_available``."""
-    return shutil.which("docker")
-
-
-def remove_built_image(docker: str) -> None:
-    """Drop the tag of the image just built. Best effort: nothing to remove when the build failed."""
-    subprocess.run([docker, "image", "rm", DOCKER_TAG], cwd=str(ROOT))
-
-
 def main(argv: list[str]) -> int:
     _forgiving_console()
     do_lint = "--no-lint" not in argv
@@ -215,7 +190,6 @@ def main(argv: list[str]) -> int:
     do_actionlint = do_lint and "--no-actionlint" not in argv
     do_bandit = "--no-bandit" not in argv
     do_docs = "--no-docs" not in argv
-    build_docker = "--docker" in argv
     if not (do_lint or do_bandit or do_test):
         print("nothing to do: --no-lint, --no-bandit and --no-test leave no check to run")
         return 2
@@ -243,7 +217,7 @@ def main(argv: list[str]) -> int:
             _unchecked("bandit", "pip install -r requirements-dev.txt", "--no-bandit")
             ok = False
 
-    changed = None if (not do_docs and build_docker) else changed_paths()
+    changed = changed_paths()
     if do_docs and touches(changed, DOCS_INPUTS):
         if _module_available("mkdocs"):
             # Built into a temporary directory: the site is a CI artifact here,
@@ -256,21 +230,6 @@ def main(argv: list[str]) -> int:
         else:
             _unchecked("mkdocs build --strict", "pip install -r requirements-docs.txt", "--no-docs")
             ok = False
-
-    if build_docker:
-        docker = _docker()
-        if docker is None:
-            print("\n=== docker build ===")
-            print("❌ 这一步没有检查: --docker 需要 docker, 但 PATH 上找不到。")
-            print("   装好 docker 再推, 或去掉 --docker。")
-            ok = False
-        else:
-            ok &= _run("docker build", [docker, "build", "-t", DOCKER_TAG, str(ROOT)])
-            remove_built_image(docker)
-    elif touches(changed, DOCKER_INPUTS):
-        print("\n=== docker ===")
-        print("ℹ️ 本次改动含 docker 镜像的输入, 推送后 CI 的 docker 工作流会构建镜像")
-        print("   (要装 torch, 数分钟)。想先在本机验证: 加 --docker 再跑一次。")
 
     if do_test:
         ok &= _run("pytest (unit selection)", [sys.executable, "-m", "pytest", *PYTEST_ARGS])

@@ -55,7 +55,7 @@ scripts/             # 开发脚本，按职责分层（见下）
 | `scripts/pipeline/` | 批量转录与术语修订管线（batch_transcribe / fix_xutao_terms / seed_learned_terms） |
 | `scripts/tools/` | 辅助工具（抖音下载 / 抓取 / URL 解析 / txt→md 转换） |
 | `scripts/launch/` | 一键启动器（`one_click_up.py` + `.sh` / `.ps1` 薄包装） |
-| `scripts/gates/` | 门禁：`pre_push_gate.py`（与 CI 同参：纯净度 + actionlint + ruff/mypy + bandit + 文档/镜像变更提醒 + 快速测试），以及它调用的独立脚本（`actionlint_gate.py` / `repo_hygiene_gate.py`） |
+| `scripts/gates/` | 门禁：`pre_push_gate.py`（与 CI 同参：纯净度 + actionlint + ruff/mypy + bandit + 文档变更时的 mkdocs + 快速测试），以及它调用的独立脚本（`actionlint_gate.py` / `repo_hygiene_gate.py`） |
 
 顶层两个入口：`scripts/run_tests.py`（pytest 转发）、`scripts/demo_v3.py`（功能演示）。
 
@@ -74,7 +74,6 @@ python -m pytest -m "not integration and not network" --ignore=tests/test_e2e_re
 
 # 门禁（pre-push 必跑：与 CI 同参的 lint + actionlint + bandit + 快速测试；详见 docs/ci-matrix.md）
 python scripts/gates/pre_push_gate.py
-python scripts/gates/pre_push_gate.py --docker   # 改了 Dockerfile/依赖声明时，先在本机把镜像构建一遍
 make gate          # 同上（GNU Make）
 just gate          # 同上（just）
 

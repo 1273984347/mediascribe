@@ -104,7 +104,6 @@ have failed there — minutes earlier and without a queue. `make gate`,
 | `ruff check`, `ruff format --check`, `mypy` | `lint` job (`mypy --platform linux`, the view CI takes) | always |
 | bandit, MEDIUM and above | `bandit.yml` | always |
 | `mkdocs build --strict` | `docs.yml` | only when the push touches the inputs of `docs.yml`; the site is built into a temporary directory |
-| `docker build` | `docker.yml` | only with `--docker`; without it the gate says that CI will build the image when its inputs change |
 | pytest, unit selection | `unit` job | always |
 
 - A missing tool is never skipped silently. The gate names the step that went
@@ -120,9 +119,9 @@ have failed there — minutes earlier and without a queue. `make gate`,
 - The gate scripts write their status lines with ✅ and ❌. Where the console
   cannot show them (a GBK-encoded Windows shell), the characters appear as
   escapes such as `\u2705`; the gate never fails on its own output.
-- Building the Docker image takes minutes and installs torch, which is why it
-  is never done unasked. `--docker` requires a local Docker and removes the
-  image tag afterwards.
+- There is deliberately no Docker step. The docker workflow builds the image
+  in CI whenever its inputs change; a minutes-long, multi-GB build has no
+  place in a per-push gate.
 
 The release workflow builds sdist/wheel, prepares an offline wheelhouse and a
 fixed faster-whisper model revision, then runs
@@ -151,10 +150,10 @@ finding stops the merge but does not by itself stop a tag release.
   compose file, or dependency declarations change, plus a weekly cron to catch
   base-image rot. This is also what validates Dependabot's `docker` PRs.
 
-The [local gate](#the-local-gate) watches the same inputs: it builds the
-documentation when `docs.yml` would, and points at `--docker` when `docker.yml`
-would build. `tests/test_pre_push_gate.py` fails if the gate's trigger paths
-drift from either workflow.
+The [local gate](#the-local-gate) watches the same inputs for the
+documentation: it builds the site when `docs.yml` would.
+`tests/test_pre_push_gate.py` fails if the gate's trigger paths drift from
+the docs workflow.
 
 ## Python floor
 
