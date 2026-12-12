@@ -21,6 +21,13 @@ on:
         description: "Run the integration / E2E job"
         type: boolean
         default: false
+      # 2026-12-13: 按需复现 nightly 环境。此前 whisperx 这套依赖每天只由
+      # cron 跑一次, nightly 红了只能等第二天的 cron 才能验证修复
+      # (12-09 起同一提交连红 4 天)。配合 run_integration=true 使用。
+      nightly_deps:
+        description: "Nightly environment (whisperx extra + report every failure)"
+        type: boolean
+        default: false
   schedule:
     # Nightly integration run (UTC 02:00 = 10:00 CST)。
     # P3-9(2026-11-22 采样 5 个 schedule run): 免费档排队比早前注释写的
@@ -181,6 +188,8 @@ jobs:
   #      * tag push (release gate)
   #      * workflow_dispatch with run_integration=true (manual)
   #      * nightly cron (security + dependency drift detection)
+  #      * workflow_dispatch with nightly_deps=true reproduces the nightly
+  #        dependency set on demand instead of waiting for the next cron
   # -------------------------------------------------------------------------
   integration:
     name: Integration & E2E (py${{ matrix.python-version }}, ${{ matrix.os }})
@@ -212,6 +221,10 @@ jobs:
           - { os: windows-latest, python-version: "3.12", pytest_args: '-m integration' }
     env:
       MEDIASCRIBE_E2E: "1"
+      # 2026-12-13: nightly 不在第三个失败处停。12-11/12 的 --maxfail=3 把 wheel
+      # 构建失败藏在 playwright 失败后面 —— 每修一个, 下一天的 cron 才冒出下一个,
+      # 同一提交连红 4 天。0 = 不限 (pytest 默认值); push/tag 保留 3 以便尽快反馈。
+      PYTEST_MAXFAIL: ${{ (github.event_name == 'schedule' || inputs.nightly_deps == true) && '0' || '3' }}
     steps:
       - uses: actions/checkout@v4
       # 2026-11-22 定向回滚: 同 unit job —— 测试 job 用 pip+cache(实测
@@ -236,15 +249,16 @@ jobs:
         # 2026-12-03 复核: ocr 保留 —— easyocr 带来的 torch 是 whisper
         # 缓存相关用例的硬依赖(见 unit job 说明); 去掉 whisperx 省的是
         # pyannote/speechbrain/lightning 链, 不是 torch。
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' && inputs.nightly_deps != true
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev,ocr,web,faster-whisper,mcp]"
-      - name: Install Python deps (nightly, whisperx backstop)
+      - name: Install Python deps (nightly environment, whisperx backstop)
         # 用户拍板(2026-11-22): whisperx 回归由 nightly/tag matrix 兜底。
         # matrix job 装 whisperx; nightly cron 在此补装增量, 让夜间
         # 跨平台跑也覆盖 whisperx 引擎。
-        if: github.event_name == 'schedule'
+        # 手动复现: workflow_dispatch 带 nightly_deps=true (2026-12-13)。
+        if: github.event_name == 'schedule' || inputs.nightly_deps == true
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev,ocr,web,whisperx,faster-whisper,mcp]"
@@ -257,10 +271,11 @@ jobs:
         # P0-2: 选择器来自 matrix(见上); ubuntu/py3.12 组合只跑 15 个
         # 真实 URL E2E(需要外网, 实测 runner 可出网——历史多轮绿);
         # windows py3.11 组合跑全量非 network 套件(Windows 回归守卫)。
+        # 失败数上限只经 PYTEST_MAXFAIL 注入 (push=3 尽快反馈 / nightly=0 全量上报)。
         run: >-
           python -m pytest tests/
           ${{ matrix.pytest_args }}
-          -v --tb=short --maxfail=3
+          -v --tb=short --maxfail=${{ env.PYTEST_MAXFAIL }}
 
   # -------------------------------------------------------------------------
   # 4. matrix — full cross-platform, cross-version smoke (release-only)

@@ -12,7 +12,7 @@ configuration and were removed on 2026-12-03. Source of truth:
 |-----|---------|---------|--------|
 | `lint` | `ruff check .` + `ruff format --check .` + `mypy mediascribe` (tool versions come from the `dev` extra — `pyproject.toml` is the single source of truth) | every PR/push to main | 1 cell |
 | `unit` | fast unit suite (`-m "not integration and not network"`, `--ignore=tests/test_e2e_real_urls.py`) **with coverage** (`pytest --cov`, **75 %** floor matching the README badge; Codecov + `coverage.xml` artifact uploaded here) | every PR/push to main | Ubuntu × py3.11, 3.12 |
-| `integration` | `-m integration` selection (the real-URL E2E in `tests/test_e2e_real_urls.py`); the Windows py3.11 cell instead runs the full `-m "not network"` suite as a regression guard | push to main / tags / nightly cron / manual dispatch with `run_integration=true` | Ubuntu+Windows × py3.11, 3.12 |
+| `integration` | `-m integration` selection (the real-URL E2E in `tests/test_e2e_real_urls.py`); the Windows py3.11 cell instead runs the full `-m "not network"` suite as a regression guard | push to main / tags / nightly cron / manual dispatch with `run_integration=true` (add `nightly_deps=true` for the nightly environment, see [Nightly runs](#nightly-runs)) | Ubuntu+Windows × py3.11, 3.12 |
 | `matrix` | full cross-platform smoke | tags only | Ubuntu/macOS/Windows × py3.11, 3.12, 3.13 (macOS: 2 of 3) |
 
 There is no standalone `coverage` job since 2026-11-21: it duplicated
@@ -23,9 +23,16 @@ Test jobs install through **pip + cache** (`uv` is used only in `lint`,
 where it measured 4× faster on a two-tool install). The integration job runs
 the `integration` selection on Ubuntu and Windows; those tests only exercise
 URL parsing and **do not install Playwright Chromium** — the four Playwright
-steps were removed on 2026-11-22 once it was established that no
-`integration`-marked test opens a browser. WhisperX is installed only for
-nightly and tag coverage; the other cells deliberately skip it because
+steps were removed on 2026-11-22. No test may open a browser: the Windows
+py3.11 cell runs the whole non-network suite, and `tests/conftest.py` guards
+it with two autouse fixtures — one fails any test below the `network` marker
+that reaches real Playwright, the other fails any test that leaves a running
+event loop in the main thread. The guards exist because the mocked browser
+tests in `tests/test_browser_module.py` did reach real Playwright three
+times (2026-09-15, 2026-10-24..28, 2026-12-11) when the singleton in
+`mediascribe.browser` was reset underneath them. WhisperX is installed only
+for nightly, tag coverage and on-demand nightly reproductions; the other
+cells deliberately skip it because
 `pyannote → speechbrain → lightning` added ~1m40s per job (torch itself is
 already present through the `ocr` extra).
 
@@ -39,6 +46,26 @@ passed by the test. Removing `ocr` made both unit cells fail with
 WhisperX is still omitted from the normal cells: what that removal saves is
 the `pyannote → speechbrain → lightning` chain (~1m40s per job), not torch
 itself, since `ocr` already supplies it.
+
+## Nightly runs
+
+The nightly cron is the dependency-drift detector. It is the only regular
+run that installs the `whisperx` extra, so it resolves a different
+environment than the push cells do (on 2026-12-09: torch 2.8 instead of
+2.15) — a green push run therefore says nothing about the nightly. Two
+rules follow from a four-day streak of red nightlies on one unchanged
+commit:
+
+- **It reports every failure.** Push and tag runs stop after three failures
+  for fast feedback; the nightly runs to the end (`PYTEST_MAXFAIL=0`),
+  because the early stop hid one failure behind another and each fix only
+  revealed the next one a day later.
+- **It can be reproduced on demand.** `workflow_dispatch` with
+  `run_integration=true` and `nightly_deps=true` installs the nightly
+  dependency set and applies the same pytest limit, so a nightly fix is
+  verified in minutes instead of at the next cron.
+
+`tests/test_workflow_hygiene.py` pins both rules.
 
 ffmpeg/ffprobe installation lives in exactly one place:
 `.github/actions/setup-ffmpeg` (BtbN static builds on Linux and Windows,
