@@ -1,4 +1,4 @@
 # Dev dependencies — single source of truth is the [dev] extra in
-# pyproject.toml (pytest / pytest-cov / ruff / mypy).  `-e .` also installs
-# the package itself with its core runtime dependencies.
+# pyproject.toml (pytest / pytest-cov / ruff / mypy / bandit).  `-e .` also
+# installs the package itself with its core runtime dependencies.
 -e .[dev]

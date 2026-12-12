@@ -60,7 +60,7 @@ USER_AGENT = "mediascribe-actionlint-gate"
 MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 
 # Moving the staging file onto the target was refused once with "access denied"
-# on Windows 11 (build 26300), in roughly nine hundred observed moves. It has
+# on Windows 11 (build 26300), in roughly five hundred observed moves. It has
 # not reproduced since and the cause is unknown: the machine had no antivirus
 # scan running (neither real-time nor scheduled) and the process held no handle
 # of its own. The retries cover a refusal that lasts a moment; one that lasts

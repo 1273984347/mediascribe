@@ -180,7 +180,7 @@ class TestInstall:
 
 class TestMoveIntoPlace:
     """Moving the staging file onto the target was refused once with WinError 5
-    (access denied) on Windows, in roughly nine hundred observed moves. It has
+    (access denied) on Windows, in roughly five hundred observed moves. It has
     not reproduced since and the cause is unknown. What is pinned here is the
     behaviour for either kind of refusal: a short one is retried away, a lasting
     one is reported with the directory to delete instead of a bare traceback."""
