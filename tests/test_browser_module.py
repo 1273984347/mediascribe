@@ -113,6 +113,60 @@ class TestBrowserManagerLifecycle(unittest.TestCase):
         mgr._browser.close.assert_called_once()
         mgr._playwright.stop.assert_called_once()
 
+    def test_stale_instance_close_keeps_live_singleton(self):
+        """2026-12-13 CI: ``__del__`` goes through ``close()`` as well, and
+        the collector may finalize an instance from an earlier test at any
+        moment.  A stale instance closing itself must not clear the slot of
+        the instance that is live right now."""
+        from mediascribe import browser as br_mod
+
+        stale = _fake_browser_manager(_make_mock_page())
+        # The reset every setUp performs between two tests.
+        br_mod.BrowserManager._instance = None
+        live = _fake_browser_manager(_make_mock_page())
+        self.assertIs(br_mod.BrowserManager._instance, live)
+        self.assertIsNot(stale, live)
+
+        stale.close()
+
+        self.assertIs(br_mod.BrowserManager._instance, live)
+        self.assertTrue(live._initialized)
+
+    def test_launch_failure_stops_playwright_and_releases_slot(self):
+        """A failed launch must not leave a started Playwright behind: an
+        unstopped sync Playwright keeps a running event loop in the main
+        thread, so every later ``asyncio.run()`` there fails."""
+        from mediascribe import browser as br_mod
+
+        with mock.patch("playwright.sync_api.sync_playwright") as sp_cls:
+            started = sp_cls.return_value.start.return_value
+            started.chromium.launch.side_effect = RuntimeError("no chromium")
+            with self.assertRaises(RuntimeError):
+                br_mod.BrowserManager(headless=True)
+
+        # ``__del__`` closes the abandoned instance once more when the
+        # constructor unwinds; the real library tolerates a repeated stop,
+        # so what matters is that the session was stopped at all.
+        self.assertGreaterEqual(started.stop.call_count, 1)
+        self.assertIsNone(br_mod.BrowserManager._instance)
+
+    def test_context_failure_also_stops_playwright_and_releases_slot(self):
+        """Same contract one call later: the browser started, the context
+        did not.  Each resource is released on its own, so a failing
+        ``context`` step must not skip the browser it would have closed."""
+        from mediascribe import browser as br_mod
+
+        with mock.patch("playwright.sync_api.sync_playwright") as sp_cls:
+            started = sp_cls.return_value.start.return_value
+            browser = started.chromium.launch.return_value
+            browser.new_context.side_effect = RuntimeError("no context")
+            with self.assertRaises(RuntimeError):
+                br_mod.BrowserManager(headless=True)
+
+        self.assertGreaterEqual(browser.close.call_count, 1)
+        self.assertGreaterEqual(started.stop.call_count, 1)
+        self.assertIsNone(br_mod.BrowserManager._instance)
+
 
 class TestGetUserUrlFromVideo(unittest.TestCase):
     def setUp(self) -> None:
@@ -302,6 +356,56 @@ class TestGetMediaUrlFast(unittest.TestCase):
         with mock.patch("mediascribe.browser.time.sleep"):
             out = br_mod.get_media_url_fast("https://www.douyin.com/video/123", timeout=1)
         self.assertIsNone(out)
+
+    def test_fake_manager_survives_stale_instance_finalization(self):
+        """2026-12-13 CI (run 48834734431): a fake from an earlier test was
+        still waiting for the cyclic collector when this test installed its
+        own.  Collecting it ran ``__del__ -> close()``, which cleared the
+        singleton slot, so ``get_media_url_fast`` built a real browser.
+
+        Whether that happens depends on where an automatic collection
+        happens to land, which is why the build-up below runs with automatic
+        collection switched off: a pass firing between the slot reset and
+        the explicit ``gc.collect()`` would finalize the stale fake early,
+        where it is harmless, and the hazard would never exist.
+        """
+        import gc
+
+        from mediascribe import browser as br_mod
+
+        class _BackRef:
+            """Callable that keeps the stale manager reachable from itself."""
+
+            manager = None
+
+            def __call__(self, *args, **kwargs):
+                return self.manager.new_page()
+
+        automatic = gc.isenabled()
+        gc.disable()
+        try:
+            stale = _fake_browser_manager(_make_mock_page())
+            back = _BackRef()
+            back.manager = stale
+            stale._context.new_page.side_effect = back
+            del back, stale
+            # The reset every setUp performs.  The stale manager is now held
+            # only by its own reference cycle, so nothing but the collector
+            # finalizes it.
+            br_mod.BrowserManager._instance = None
+
+            page = _make_mock_page()
+            _fake_browser_manager(page)
+            gc.collect()
+
+            with mock.patch("mediascribe.browser.time.sleep"):
+                out = br_mod.get_media_url_fast("https://www.douyin.com/video/123", timeout=1)
+        finally:
+            if automatic:
+                gc.enable()
+
+        self.assertIsNone(out)
+        page.goto.assert_called_once()
 
     def test_returns_none_on_goto_exception(self):
         from mediascribe import browser as br_mod

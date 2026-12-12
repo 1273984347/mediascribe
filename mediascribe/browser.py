@@ -1,45 +1,55 @@
-"""
-浏览器管理模块 - 复用浏览器实例，避免重复启动
+"""Browser management — one shared browser instance instead of one per call.
 
-P1-14 收敛说明：
-- ``get_user_url_from_video`` / ``get_user_videos``（作者主页解析）是
-  抖音专属逻辑，核心包 ``mediascribe.downloaders.douyin`` 不覆盖，保留。
-- ``get_media_url_fast`` 也**保留不委托核心**：它依赖本模块的 ``BrowserManager``
-  单例复用浏览器，并带 ``--disable-blink-features=AutomationControlled`` 等反爬参数；
-  核心 ``DouyinDownloader._extract_media_url_with_browser`` 每次新建浏览器且不含这些
-  反爬参数，硬改会破坏反爬行为。因此这里保持独立实现，仅复核逻辑即可。
+Notes from the P1-14 consolidation:
+
+- ``get_user_url_from_video`` / ``get_user_videos`` (author-page parsing) are
+  Douyin-specific and not covered by the core package
+  ``mediascribe.downloaders.douyin``, so they stay here.
+- ``get_media_url_fast`` also **stays independent of the core downloader**:
+  it relies on the ``BrowserManager`` singleton of this module to reuse the
+  browser, and passes anti-bot arguments such as
+  ``--disable-blink-features=AutomationControlled``. The core
+  ``DouyinDownloader._extract_media_url_with_browser`` starts a new browser
+  per call without those arguments, and forcing this onto it would break the
+  anti-bot behaviour. The two implementations are therefore kept apart and
+  only reviewed against each other.
 
 v3.2.0g:
-- ``print`` → ``logging.getLogger(__name__)``，--json 模式下不污染 stdout
-- 单例已存在但 ``headless`` 参数不一致时：logger.warning 并沿用现有实例
-  （不再静默忽略参数差异，也绝不重复启动浏览器）
-- ``get_user_videos`` 的初始等待 / 滚动停顿 / 滚动轮数改为参数注入
-  （v3 从 ``BatchConfig.scroll_pause`` / ``max_scroll_rounds`` 传入）
-- 新增 ``BrowserManager.close_if_running()``：只在已有实例时关闭，
-  不会凭空启动一次浏览器（收尾清理用）
+
+- ``print`` became ``logging.getLogger(__name__)``, so ``--json`` mode keeps
+  stdout clean.
+- When the singleton already exists with a different ``headless`` argument,
+  a warning is logged and the existing instance is kept (the difference is
+  no longer ignored silently, and a second browser is never started).
+- ``get_user_videos`` takes its initial wait, scroll pause and scroll-round
+  count as parameters (v3 passes ``BatchConfig.scroll_pause`` /
+  ``max_scroll_rounds``) instead of hard-coded sleep(3)/sleep(2) and a rule
+  of thumb.
+- ``BrowserManager.close_if_running()`` closes the browser only if an
+  instance exists and never starts one (used for final cleanup).
 """
 
 import logging
 import re
 import time
-from typing import Dict, List, Optional
+from typing import Any, ClassVar, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
 
 class BrowserManager:
-    """浏览器管理器 - 单例模式复用浏览器实例"""
+    """Manages one shared browser instance (singleton)."""
 
-    _instance = None
-    _initialized: bool  # 类级标注: __init__ 中先 hasattr 检查后赋值
+    _instance: ClassVar[Optional["BrowserManager"]] = None
+    _initialized: bool  # Declared at class level: __init__ tests with hasattr before assigning.
     _headless: bool
 
-    def __new__(cls, *args, **kwargs):
+    def __new__(cls, *args: object, **kwargs: object) -> "BrowserManager":
         if cls._instance is None:
             cls._instance = super().__new__(cls)
         return cls._instance
 
-    def __init__(self, headless: bool = True):
+    def __init__(self, headless: bool = True) -> None:
         if hasattr(self, "_initialized") and self._initialized:
             if getattr(self, "_headless", headless) != headless:
                 logger.warning(
@@ -54,55 +64,73 @@ class BrowserManager:
 
         self._headless = headless
         self._playwright = sync_playwright().start()
-        self._browser = self._playwright.chromium.launch(
-            headless=headless,
-            args=[
-                "--disable-blink-features=AutomationControlled",
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-            ],
-        )
-        self._context = self._browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            viewport={"width": 1920, "height": 1080},
-            locale="zh-CN",
-        )
+        try:
+            self._browser = self._playwright.chromium.launch(
+                headless=headless,
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                ],
+            )
+            self._context = self._browser.new_context(
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                viewport={"width": 1920, "height": 1080},
+                locale="zh-CN",
+            )
+        except Exception:
+            # An unstopped sync Playwright leaves a running event loop in the
+            # calling thread, which breaks every later asyncio.run() there.
+            self.close()
+            raise
         self._initialized = True
 
     @classmethod
     def close_if_running(cls) -> None:
-        """仅在已有实例时关闭浏览器（不会触发新的 Playwright 启动）。"""
+        """Close the browser only if an instance exists; never starts one."""
         if cls._instance is not None:
             cls._instance.close()
 
-    def new_page(self):
-        """创建新页面"""
+    def new_page(self) -> Any:
+        """Open a new page in the shared context."""
         return self._context.new_page()
 
-    def close(self):
-        """关闭浏览器"""
-        try:
-            self._context.close()
-            self._browser.close()
-            self._playwright.stop()
-        except Exception:
-            pass
-        BrowserManager._instance = None
+    def close(self) -> None:
+        """Close every resource this instance owns, best effort per resource.
+
+        ``__del__`` comes through here too, and the instance being collected
+        may be a stale one from before the slot was handed to a newer
+        instance.  Only the instance currently holding the slot may clear it,
+        otherwise the live browser is thrown away and silently replaced.
+        """
+        owned = (
+            (getattr(self, "_context", None), "close"),
+            (getattr(self, "_browser", None), "close"),
+            (getattr(self, "_playwright", None), "stop"),
+        )
+        for resource, method in owned:
+            try:
+                if resource is not None:
+                    getattr(resource, method)()
+            except Exception:
+                pass
+        if BrowserManager._instance is self:
+            BrowserManager._instance = None
         self._initialized = False
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.close()
 
 
 def get_user_url_from_video(video_url: str, headless: bool = True) -> Optional[str]:
-    """从单个视频URL提取作者主页URL"""
+    """Extract the author-page URL from a single video URL."""
     browser_mgr = BrowserManager(headless=headless)
     page = browser_mgr.new_page()
     user_url = None
 
     try:
         page.goto(video_url, wait_until="domcontentloaded", timeout=30000)
-        # 智能等待：检查页面是否包含用户ID
+        # Poll the page: the user id shows up once the page has rendered.
         for _ in range(10):
             html = page.content()
             patterns = [
@@ -136,12 +164,13 @@ def get_user_videos(
     scroll_pause: float = 2.0,
     max_scroll_rounds: Optional[int] = None,
 ) -> List[Dict]:
-    """获取作者主页所有往期视频
+    """Collect a creator's past videos from their author page.
 
-    v3.2.0g: ``initial_wait``（首页渲染等待秒数）、``scroll_pause``
-    （每次滚动后的停顿秒数）、``max_scroll_rounds``（最大滚动轮数）
-    由调用方注入（v3 传 ``BatchConfig.scroll_pause`` / ``max_scroll_rounds``），
-    不再硬编码 sleep(3)/sleep(2) 与经验公式。
+    Since v3.2.0g ``initial_wait`` (seconds to let the first screen render),
+    ``scroll_pause`` (seconds to wait after each scroll) and
+    ``max_scroll_rounds`` (scroll limit) are injected by the caller (v3 passes
+    ``BatchConfig.scroll_pause`` / ``max_scroll_rounds``) instead of the
+    hard-coded sleep(3)/sleep(2) and a rule of thumb.
     """
     browser_mgr = BrowserManager(headless=headless)
     page = browser_mgr.new_page()
@@ -151,10 +180,10 @@ def get_user_videos(
 
     try:
         page.goto(user_url, wait_until="domcontentloaded", timeout=30000)
-        time.sleep(initial_wait)  # 给页面一些时间渲染
+        time.sleep(initial_wait)  # give the page time to render
 
         if max_scroll_rounds is None:
-            # 兼容旧行为：按 max_videos 估算滚动轮数
+            # Historical behaviour: estimate the round count from max_videos.
             scroll_rounds = (max_videos // 12) + 3
         else:
             scroll_rounds = max(1, int(max_scroll_rounds))
@@ -183,7 +212,7 @@ def get_user_videos(
             if len(videos) >= max_videos:
                 break
 
-            # 检测是否还在加载（连续2轮没新增就停止）
+            # Stop once two consecutive rounds add nothing.
             if new_count == 0:
                 no_change_count += 1
                 if no_change_count >= 2:
@@ -192,9 +221,9 @@ def get_user_videos(
             else:
                 no_change_count = 0
 
-            # 滚动到底部
+            # Scroll to the bottom.
             page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-            # 等待新内容加载
+            # Wait for the next batch to load.
             time.sleep(scroll_pause)
 
     except Exception as e:
@@ -209,7 +238,7 @@ def get_user_videos(
 
 
 def get_media_url_fast(video_url: str, headless: bool = True, timeout: int = 15) -> Optional[str]:
-    """快速获取单个抖音视频的真实媒体URL（音频）"""
+    """Return the real media (audio) URL of a single Douyin video, quickly."""
     browser_mgr = BrowserManager(headless=headless)
     page = browser_mgr.new_page()
 
@@ -226,7 +255,7 @@ def get_media_url_fast(video_url: str, headless: bool = True, timeout: int = 15)
 
     try:
         page.goto(video_url, wait_until="domcontentloaded", timeout=30000)
-        # 智能等待：每0.5秒检查一次是否已捕获
+        # Poll every 0.5 s until a URL has been captured.
         elapsed = 0.0
         while elapsed < timeout and not captured_urls:
             time.sleep(0.5)
