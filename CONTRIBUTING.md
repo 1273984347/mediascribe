@@ -34,7 +34,7 @@ Enhancement suggestions are tracked as GitHub issues. When creating an enhanceme
 2. **Install dev dependencies**: `pip install -r requirements-dev.txt`
 3. **Make your changes** with clear commit messages
 4. **Add tests** for new features
-5. **Ensure tests pass**: `python scripts/run_tests.py` (pytest with CI-same selection; `python scripts/gates/pre_push_gate.py` runs repo hygiene + lint + tests together)
+5. **Ensure tests pass**: `python scripts/run_tests.py` (pytest with CI-same selection; `python scripts/gates/pre_push_gate.py` runs CI's own checks first — repo hygiene, actionlint, lint, bandit, then the tests)
 6. **Update documentation** if needed
 7. **Submit a pull request**
 
@@ -81,7 +81,8 @@ python -m pytest tests/test_basic.py::TestConfig::test_x
 # Run with coverage
 python -m pytest --cov=mediascribe --cov-report=term-missing
 
-# Pre-push gate (lint + tests, what CI will check first)
+# Pre-push gate: the checks CI runs, on your machine first
+# (repo hygiene, actionlint on the workflows, ruff, mypy, bandit, fast tests)
 python scripts/gates/pre_push_gate.py
 ```
 
@@ -131,7 +132,7 @@ For security vulnerabilities, please follow [SECURITY.md](SECURITY.md) and use G
 2. **安装开发依赖**：`pip install -r requirements-dev.txt`
 3. **进行修改**，提交信息要清晰
 4. **添加测试**
-5. **确保测试通过**：`python scripts/run_tests.py`（pytest，与 CI 同参数；`python scripts/gates/pre_push_gate.py` 可纯净度+lint+测试一把跑）
+5. **确保测试通过**：`python scripts/run_tests.py`（pytest，与 CI 同参数；`python scripts/gates/pre_push_gate.py` 先跑 CI 自己的检查——纯净度、actionlint、lint、bandit——再跑测试）
 6. **更新文档**（如需要）
 7. **提交 Pull Request**
 
@@ -172,7 +173,8 @@ python scripts/run_tests.py
 # 运行特定测试
 python -m pytest tests/test_basic.py
 
-# pre-push 门禁(lint + 测试)
+# pre-push 门禁：CI 的检查先在本机跑一遍
+# （纯净度、workflow 文件的 actionlint、ruff、mypy、bandit、快速测试）
 python scripts/gates/pre_push_gate.py
 ```
 

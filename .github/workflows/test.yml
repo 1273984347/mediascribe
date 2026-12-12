@@ -69,6 +69,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: actionlint (workflow files)
+        # 2026-12-13: workflow 文件自身的语法/表达式错误会让 GitHub 在启动任何
+        # job 之前拒绝整个 workflow —— 没有哪个 CI job 抓得到这一类(会检查
+        # 它的那个 job 就写在被拒绝的文件里)。12-13 之前五次「0 个 job 就
+        # 失败」(11-21 的 run 键重复、10-06 的未定义 context 变量), actionlint
+        # 对当时的提交逐次都能报出原因。与本地 pre-push 门禁共用同一份实现;
+        # 它只用标准库, 所以放在装 lint 工具之前也能跑。
+        run: python scripts/gates/actionlint_gate.py
       # P0-3(2026-11-22, 实测后保留): lint 只装工具链, uv 走 setup-uv@v5
       # —— 实测 65s→11-14s(4×)。重装 200 包的测试 job 则回退 pip(见
       # unit/integration: uv sync 热轮实测 379-451s, 反而慢于 pip 热缓存

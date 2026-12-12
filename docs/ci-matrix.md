@@ -10,7 +10,7 @@ configuration and were removed on 2026-12-03. Source of truth:
 
 | Job | Purpose | Trigger | Matrix |
 |-----|---------|---------|--------|
-| `lint` | `ruff check .` + `ruff format --check .` + `mypy mediascribe` (tool versions come from the `dev` extra — `pyproject.toml` is the single source of truth) | every PR/push to main | 1 cell |
+| `lint` | `actionlint` on the workflow files + `ruff check .` + `ruff format --check .` + repository hygiene (no machine-specific or private content in tracked files) + `mypy mediascribe`. Lint tool versions come from the `dev` extra — `pyproject.toml` is the single source of truth; the actionlint release is pinned in `scripts/gates/actionlint_gate.py` | every PR/push to main | 1 cell |
 | `unit` | fast unit suite (`-m "not integration and not network"`, `--ignore=tests/test_e2e_real_urls.py`) **with coverage** (`pytest --cov`, **75 %** floor matching the README badge; Codecov + `coverage.xml` artifact uploaded here) | every PR/push to main | Ubuntu × py3.11, 3.12 |
 | `integration` | `-m integration` selection (the real-URL E2E in `tests/test_e2e_real_urls.py`); the Windows py3.11 cell instead runs the full `-m "not network"` suite as a regression guard | push to main / tags / nightly cron / manual dispatch with `run_integration=true` (add `nightly_deps=true` for the nightly environment, see [Nightly runs](#nightly-runs)) | Ubuntu+Windows × py3.11, 3.12 |
 | `matrix` | full cross-platform smoke | tags only | Ubuntu/macOS/Windows × py3.11, 3.12, 3.13 (macOS: 2 of 3) |
@@ -18,6 +18,12 @@ configuration and were removed on 2026-12-03. Source of truth:
 There is no standalone `coverage` job since 2026-11-21: it duplicated
 the `unit` selection exactly, so `pytest --cov` now runs **inside**
 `unit` (one install, one test pass).
+
+actionlint is the only check that can catch a workflow file GitHub rejects
+before starting a single job, because the job that would check the file is
+part of the file being rejected. Five runs failed that way before the step
+existed (one on 2026-11-21 and four across three pushes on 2026-10-06);
+running actionlint on those commits reports the cause each time.
 
 Test jobs install through **pip + cache** (`uv` is used only in `lint`,
 where it measured 4× faster on a two-tool install). The integration job runs
@@ -67,6 +73,15 @@ commit:
 
 `tests/test_workflow_hygiene.py` pins both rules.
 
+- **Its issue closes itself.** A red nightly opens, or comments on, an issue
+  labelled `cron-failure`. The next green nightly comments on that issue and
+  closes it, so an open issue always means "still broken" and never "fixed but
+  nobody closed it". A cancelled run does neither: it is evidence of neither a
+  failure nor a recovery. The weekly `bandit.yml` and `docker.yml` crons do the
+  same, and each workflow only touches the issue it opened itself — a green
+  nightly never closes a red bandit cron. `tests/test_cron_issue.py` runs the
+  issue scripts in node and pins all of this.
+
 ffmpeg/ffprobe installation lives in exactly one place:
 `.github/actions/setup-ffmpeg` (BtbN static builds on Linux and Windows,
 Homebrew on macOS). Four jobs call it — `unit`, `integration`, `matrix`, and
@@ -74,6 +89,40 @@ release's `first-success`. `tests/test_workflow_hygiene.py` fails the build if
 any workflow starts inlining the download again, if a job that needs ffmpeg
 stops calling the action, or if a matrix job names its artifact without a
 matrix variable (`upload-artifact@v4` rejects duplicate names within a run).
+
+## The local gate
+
+`python scripts/gates/pre_push_gate.py` runs CI's checks on the developer
+machine before a push, with the same selection, so that what fails here would
+have failed there — minutes earlier and without a queue. `make gate`,
+`just gate`, `make push` and `just push` call it.
+
+| Step | Mirrors | When |
+|---|---|---|
+| repository hygiene | `lint` job | always |
+| actionlint | `lint` job | always |
+| `ruff check`, `ruff format --check`, `mypy` | `lint` job (`mypy --platform linux`, the view CI takes) | always |
+| bandit, MEDIUM and above | `bandit.yml` | always |
+| `mkdocs build --strict` | `docs.yml` | only when the push touches the inputs of `docs.yml`; the site is built into a temporary directory |
+| `docker build` | `docker.yml` | only with `--docker`; without it the gate says that CI will build the image when its inputs change |
+| pytest, unit selection | `unit` job | always |
+
+- A missing tool is never skipped silently. The gate names the step that went
+  unchecked, how to install the tool, and the flag that skips it on purpose
+  (`--no-actionlint`, `--no-bandit`, `--no-docs`; `--no-hygiene`, `--no-lint`
+  and `--no-test` turn whole groups off).
+- Bandit comes with `requirements-dev.txt`; MkDocs with
+  `requirements-docs.txt`, and it is only needed when documentation changes.
+- actionlint needs no installation: on its first run the gate downloads the
+  pinned release, compares it with a pinned SHA-256 and keeps it under the
+  user's cache directory, outside the repository. An `actionlint` already on
+  `PATH` is used instead.
+- The gate scripts write their status lines with ✅ and ❌. Where the console
+  cannot show them (a GBK-encoded Windows shell), the characters appear as
+  escapes such as `\u2705`; the gate never fails on its own output.
+- Building the Docker image takes minutes and installs torch, which is why it
+  is never done unasked. `--docker` requires a local Docker and removes the
+  image tag afterwards.
 
 The release workflow builds sdist/wheel, prepares an offline wheelhouse and a
 fixed faster-whisper model revision, then runs
@@ -102,6 +151,11 @@ finding stops the merge but does not by itself stop a tag release.
   compose file, or dependency declarations change, plus a weekly cron to catch
   base-image rot. This is also what validates Dependabot's `docker` PRs.
 
+The [local gate](#the-local-gate) watches the same inputs: it builds the
+documentation when `docs.yml` would, and points at `--docker` when `docker.yml`
+would build. `tests/test_pre_push_gate.py` fails if the gate's trigger paths
+drift from either workflow.
+
 ## Python floor
 
 `requires-python = ">=3.11"` (pyproject.toml).  3.8/3.9/3.10 are
@@ -117,8 +171,8 @@ on `main`, and never cancel a release run).
 
 `bandit.yml` and `docker.yml` key their concurrency group on the **event
 name** as well as the ref, so a weekly cron run can never be cancelled by a
-concurrent push — a cancelled run reports neither success nor failure, and the
-`cron-failure` notifier only fires on `failure()`.
+concurrent push — a cancelled run reports neither success nor failure, so it
+neither opens nor closes a `cron-failure` issue.
 
 `release.yml` serialises on `release-<ref>` with `cancel-in-progress: false`:
 two concurrent publishes would race on an immutable PyPI version.

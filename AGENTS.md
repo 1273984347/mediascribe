@@ -55,7 +55,7 @@ scripts/             # 开发脚本，按职责分层（见下）
 | `scripts/pipeline/` | 批量转录与术语修订管线（batch_transcribe / fix_xutao_terms / seed_learned_terms） |
 | `scripts/tools/` | 辅助工具（抖音下载 / 抓取 / URL 解析 / txt→md 转换） |
 | `scripts/launch/` | 一键启动器（`one_click_up.py` + `.sh` / `.ps1` 薄包装） |
-| `scripts/gates/` | 门禁（`pre_push_gate.py`：ruff + 快速测试） |
+| `scripts/gates/` | 门禁：`pre_push_gate.py`（与 CI 同参：纯净度 + actionlint + ruff/mypy + bandit + 文档/镜像变更提醒 + 快速测试），以及它调用的独立脚本（`actionlint_gate.py` / `repo_hygiene_gate.py`） |
 
 顶层两个入口：`scripts/run_tests.py`（pytest 转发）、`scripts/demo_v3.py`（功能演示）。
 
@@ -72,8 +72,9 @@ pip install -r requirements-dev.txt      # 开发依赖（pytest / ruff / mypy /
 python scripts/run_tests.py
 python -m pytest -m "not integration and not network" --ignore=tests/test_e2e_real_urls.py -q
 
-# 门禁（pre-push 必跑：lint + 快速测试）
+# 门禁（pre-push 必跑：与 CI 同参的 lint + actionlint + bandit + 快速测试；详见 docs/ci-matrix.md）
 python scripts/gates/pre_push_gate.py
+python scripts/gates/pre_push_gate.py --docker   # 改了 Dockerfile/依赖声明时，先在本机把镜像构建一遍
 make gate          # 同上（GNU Make）
 just gate          # 同上（just）
 
@@ -129,8 +130,11 @@ python -m mediascribe archive --user "<作者主页URL>" -n 20   # 批量归档
    CLI 参数**（`--real` / `--audio-path` / `--engine`），误导用户。改脚本必须同步改对应文档页。
 4. **改枚举/常量要查全**：同一个名字常在多处硬编码（config / CLI choices / web 层校验正则 /
    factory 回退链）。改完必须跑 `tests/test_engine_consistency.py` 这类一致性测试。
-5. **提交前跑门禁**：`python scripts/gates/pre_push_gate.py`。它会跑 ruff 与 CI 同参快速测试，
-   任何失败非零退出。
+5. **提交前跑门禁**：`python scripts/gates/pre_push_gate.py`。它与 CI 同参：纯净度、actionlint、
+   ruff、mypy、bandit、文档变更时的 `mkdocs --strict`、快速测试，任何失败非零退出。
+   **改了 workflow 文件尤其要跑**：workflow 自身写错会让 GitHub 一个 job 都不启动就判失败，
+   CI 内部没有任何检查抓得到，只有 actionlint 能在推送前拦下。缺工具时门禁会明说哪一步
+   没检查、怎么装、用哪个 flag 跳过，不会静默跳过。
 6. **公开/私有内容严格分离（2026-10-31 起）**：GitHub 上的仓库 = 全新克隆即用的开源项目。
    以下内容**一律不入库**（`.gitignore` 已钉死，`git add -f` 也别用）：
    - 转录/归档产物：`output/`、`archive/`、cookies、本地配置副本；

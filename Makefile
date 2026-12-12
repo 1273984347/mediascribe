@@ -9,7 +9,7 @@
 #   make install    install runtime deps
 #   make dev        install runtime + dev deps
 #   make test       run unit tests (same selection as CI's unit job)
-#   make gate       pre-push gate: lint + fast pytest
+#   make gate       pre-push gate: CI's checks locally (hygiene, actionlint, lint, bandit, fast pytest)
 #   make push       gate then git push
 #   make lint       run ruff (lint + format check)
 #   make format     auto-format with ruff
