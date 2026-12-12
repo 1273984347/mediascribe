@@ -339,19 +339,22 @@ jobs:
 
 
   # -------------------------------------------------------------------------
-  # 6. notify — cron 失败必须出声(2026-10-29 修复)
+  # 6. notify — cron 失败必须出声(2026-10-29 修复), 转绿后自动收口(2026-12-13)
   #    此前通知步埋在 integration job 里, `failure()` 只看本 job 前置步骤:
   #    lint/unit 失败时 integration 照常绿 → 三次 nightly 红灯零通知
   #    (issue #cron-failure 只有 10-14 一条)。独立 job + needs.*.result
   #    聚合后, 任何一个 job 失败都会出声。
+  #    2026-12-13: job 每次 schedule 都跑 —— 失败则建/评 issue, 全绿则给同一
+  #    issue 留言并关闭。此前 issue 只能手动关, 修好之后它就一直挂着, 分不清
+  #    「还没修」和「修了没关」。被取消的 run 既不算失败也不算恢复: 两个步骤
+  #    都不动。只认本 workflow 自己的 issue 标题前缀, nightly 转绿不会去关
+  #    bandit / docker 周任务挂着的那个。脚本行为由 tests/test_cron_issue.py
+  #    在 node 里真执行钉死。
   # -------------------------------------------------------------------------
   notify:
-    name: Notify maintainer (cron failure)
+    name: Cron-failure issue (open on red, close on green)
     needs: [lint, unit, integration]
-    if: >-
-      always() &&
-      contains(needs.*.result, 'failure') &&
-      github.event_name == 'schedule'
+    if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # 2026-12-03: 写权限只在这里声明 —— workflow 级已收窄为 contents: read。
@@ -361,15 +364,16 @@ jobs:
     steps:
       - name: Notify maintainer on cron failure
         # cron-fail-notify 范式(用户技能库): schedule 失败主动建/评 issue, 杜绝静默 fail。
-        # 触发条件在 job 级 if(needs.*.result 聚合); 步骤级 failure() 在
+        # 触发条件在步骤级 if(needs.*.result 聚合); 步骤级 failure() 在
         # 无前置步骤的 job 里恒为 false, 不能再用。
+        if: contains(needs.*.result, 'failure')
         uses: actions/github-script@v7
         with:
           script: |
             const label = 'cron-failure';
             const titlePrefix = 'MediaScribe nightly tests cron failed';
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const body = `Cron run failed at ${new Date().toISOString()}. Run URL: ${runUrl}. Use gh run view ${context.runId} --log-failed to see what broke. Auto-created; close after triage.`;
+            const body = `Cron run failed at ${new Date().toISOString()}. Run URL: ${runUrl}. Use gh run view ${context.runId} --log-failed to see what broke. Auto-created; it closes by itself once the next scheduled run is green.`;
             const issues = await github.rest.issues.listForRepo({
               owner: context.repo.owner, repo: context.repo.repo,
               state: 'open', labels: label, per_page: 10,
@@ -387,6 +391,36 @@ jobs:
                 title: titlePrefix + " (" + context.runId + ")",
                 labels: [label],
                 body: body,
+              });
+            }
+      - name: Close the cron-failure issue when green again
+        # 与上一步互斥: 有 job 失败或被取消时这一步不跑 —— 被取消的 run
+        # 不是「恢复了」的证据, 不能拿它关 issue。
+        if: "!contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')"
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const label = 'cron-failure';
+            const titlePrefix = 'MediaScribe nightly tests cron failed';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const issues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: 'open', labels: label, per_page: 100,
+            });
+            // Only this workflow's issue: a green nightly says nothing about
+            // a red bandit or docker cron that may be open under the same label.
+            const own = issues.data.filter(i => i.title.startsWith(titlePrefix));
+            for (const issue of own) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `Green again at ${new Date().toISOString()}: ${runUrl}. Closing automatically; the comments above are the record.`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: issue.number,
+                state: 'closed',
+                state_reason: 'completed',
               });
             }
 
