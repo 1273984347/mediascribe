@@ -142,9 +142,7 @@ class TestCache(unittest.TestCase):
 
         # 验证
         self.assertTrue(self.cache.is_processed("test_id"))
-        record = self.cache.get_processed("test_id")
-        self.assertEqual(record["url"], "https://test.com/video/123")
-        self.assertTrue(record["success"])
+        self.assertTrue(self.cache.is_permanently_failed("test_id") is False)
 
     def test_filter_unprocessed(self):
         # 标记一个
@@ -259,11 +257,11 @@ class TestURLParsing(unittest.TestCase):
         self.assertIsNone(extract_bvid("invalid url"))
 
     def test_short_url_detection(self):
-        from mediascribe.url_utils import is_short_url
+        from mediascribe.url_utils import is_short_link
 
-        self.assertTrue(is_short_url("https://b23.tv/xxxxx"))
-        self.assertTrue(is_short_url("https://v.douyin.com/xxxxx/"))
-        self.assertFalse(is_short_url("https://www.bilibili.com/video/BVxxx"))
+        self.assertTrue(is_short_link("https://b23.tv/xxxxx"))
+        self.assertTrue(is_short_link("https://v.douyin.com/xxxxx/"))
+        self.assertFalse(is_short_link("https://www.bilibili.com/video/BVxxx"))
 
 
 if __name__ == "__main__":

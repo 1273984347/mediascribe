@@ -192,15 +192,30 @@ def _interrupted_window_job(
 
 
 def test_status_and_ws_use_persisted_snapshot_after_restart(tmp_path: Path):
+    import time
+
     from fastapi.testclient import TestClient
 
     from mediascribe.web.app import create_app
+    from mediascribe.web.job_events import JobEvent
     from mediascribe.web.job_store import JobStore
 
     workspace = tmp_path / "workspace"
     store = JobStore(workspace / "jobs.sqlite3")
     store.upsert("persisted", "https://example.test/a")
-    store.mark_terminal("persisted", finished=True)
+    # 终态走产品路径: commit_event 的 snapshot 投影
+    store.commit_event(
+        JobEvent(
+            event_id="seed-persisted-1",
+            job_id="persisted",
+            attempt_id="a1",
+            seq=1,
+            type="test_snapshot",
+            payload={},
+            created_at=time.time(),
+        ),
+        snapshot={"finished": 1},
+    )
     store.close()
 
     app = create_app(workspace=workspace)

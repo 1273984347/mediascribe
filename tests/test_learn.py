@@ -94,14 +94,6 @@ class TestLearnedTermsDB:
         assert "下水温" in active
         assert "获取病" not in active
 
-    def test_get_unconfirmed(self):
-        db = LearnedTermsDB()
-        db.add("获取病", "霍去病")
-        db.add("下水温", "下水文")
-        db.add("下水温", "下水文")  # auto-confirmed
-        unconfirmed = db.get_unconfirmed()
-        assert len(unconfirmed) == 1
-
     def test_stats(self):
         db = LearnedTermsDB()
         db.add("获取病", "霍去病")

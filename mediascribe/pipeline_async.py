@@ -163,12 +163,6 @@ class _GpuHealthCache:
             self._expires_at = now + self._ttl
             return self._value
 
-    def invalidate(self) -> None:
-        """显式作废缓存(测试用 / 显存释放后手动刷新)。"""
-        with self._lock:
-            self._value = None
-            self._expires_at = 0.0
-
 
 # 模块级单例 — 同一进程内所有 AsyncPipeline 共享探测结果
 _GPU_HEALTH_CACHE = _GpuHealthCache()
@@ -451,13 +445,6 @@ class AsyncPipeline:
             t.cancel()
             n += 1
         return n
-
-    # ------------------------------------------------------------------
-    # 等价 / 兼容工具
-    # ------------------------------------------------------------------
-    def build_sync_equivalent(self) -> Pipeline:
-        """返回底层 :class:`Pipeline`,便于 doctest / 互操作。"""
-        return self._sync
 
 
 # ---------------------------------------------------------------------------

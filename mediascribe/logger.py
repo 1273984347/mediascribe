@@ -131,10 +131,5 @@ class Logger:
         self.logger.info(f"⏳ {msg}")
 
 
-# 全局 logger 实例
+# 全局 logger 实例（产品代码直接 ``from mediascribe.logger import log``）
 log = Logger()
-
-
-def get_logger() -> Logger:
-    """获取全局 logger"""
-    return log

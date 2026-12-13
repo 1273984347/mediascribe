@@ -92,9 +92,6 @@ class WeightSpec:
     # fetched online, e.g. gated models)
     offline_capable: bool = True
 
-    def describe(self) -> str:
-        return f"{self.engine}/{self.model} → {self.location}"
-
 
 # ---------------------------------------------------------------------------
 # Directory conventions

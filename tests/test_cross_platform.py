@@ -8,35 +8,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from mediascribe.platform_compat import (
-    check_python_version,
-    get_os,
-    get_python_info,
-    is_linux,
-    is_macos,
-    is_windows,
-    normalize_path,
-    safe_filename,
-)
+from mediascribe.platform_compat import get_os, safe_filename
 from mediascribe.security import (
     check_url_safety,
     is_safe_url,
     sanitize_filename,
-    validate_video_id,
 )
 
 
-def test_os_detection_mutually_exclusive():
+def test_os_detection():
     assert get_os() in ("windows", "macos", "linux", "unknown")
-    flags = [is_windows(), is_macos(), is_linux()]
-    assert sum(flags) <= 1, "at most one OS flag may be true"
-
-
-def test_python_version_check():
-    assert check_python_version((3, 8)) is True
-    assert check_python_version((99, 0)) is False
-    info = get_python_info()
-    assert info  # non-empty info dict/string
 
 
 def test_safe_filename_strips_hostile_chars():
@@ -49,23 +30,11 @@ def test_safe_filename_strips_hostile_chars():
     assert safe_filename("normal_file.mp4") == "normal_file.mp4"
 
 
-def test_normalize_path_variants():
-    assert normalize_path("test.txt")
-    assert normalize_path("~/test.txt")
-    assert normalize_path("./relative/file.txt")
-
-
 def test_is_safe_url():
     assert is_safe_url("https://www.bilibili.com/video/BV1xxx")
     assert not is_safe_url("javascript:alert(1)")
     assert not is_safe_url("")
     assert not is_safe_url("https://test.com/<script>")
-
-
-def test_validate_video_id():
-    assert validate_video_id("BV1Nd596vEyU")
-    assert validate_video_id("1234567890")
-    assert not validate_video_id("abc")
 
 
 def test_sanitize_filename():

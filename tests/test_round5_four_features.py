@@ -77,12 +77,14 @@ class TestAgentOutputLocaleMarkers(unittest.TestCase):
     def test_agent_output_top_level_i18n_lang(self):
         ag = self.AgentOutput(command="test")
         ag.set_bilingual(True, lang="zh")
-        ag.add_video_for_platform(
-            video_id="v1",
-            url="https://example.com",
-            platform="wechat_mp",
-            status="success",
-            stage="transcribe",
+        ag.add_video(
+            {
+                "video_id": "v1",
+                "url": "https://example.com",
+                "platform": "wechat_mp",
+                "status": "success",
+                "stage": "transcribe",
+            }
         )
         d = ag.to_dict()
         self.assertEqual(d.get("i18n_lang"), "zh")
@@ -94,12 +96,14 @@ class TestAgentOutputLocaleMarkers(unittest.TestCase):
     def test_agent_output_json_contains_locale_keys(self):
         ag = self.AgentOutput(command="test")
         ag.set_bilingual(True, lang="en")
-        ag.add_video_for_platform(
-            video_id="v2",
-            url="https://example.com",
-            platform="douyin",
-            status="skipped",
-            stage="platform_filter",
+        ag.add_video(
+            {
+                "video_id": "v2",
+                "url": "https://example.com",
+                "platform": "douyin",
+                "status": "skipped",
+                "stage": "platform_filter",
+            }
         )
         ag.finish(ok=True)
         buf = io.StringIO()

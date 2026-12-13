@@ -22,9 +22,9 @@ mediascribe/          # 唯一产品包（安装名 mediascribe）
 ├── config.py models.py url_utils.py inputs.py ...
 ├── i18n.py           # 双语消息表（en / zh）—— 所有面向用户的字符串走 t()
 │                     #   （tests/test_i18n_guard.py 用 AST 门禁强制；存量基线只减不增）
-├── security.py       # URL / 文件名安全（is_safe_url / sanitize_filename / safe_join_path /
+├── security.py       # URL / 文件名安全（is_safe_url / sanitize_filename /
 │                     #   TRUSTED_DOMAINS / check_url_safety —— 平台域名一律进白名单表，勿散落硬编码）
-├── platform_compat.py# 跨平台助手（ffmpeg 探测 / safe_filename / 路径规范化）
+├── platform_compat.py# 跨平台助手（ffmpeg 探测 / safe_filename / 磁盘空间）
 ├── batch_*.py        # 批量归档编排（batch_cli / batch_config / batch_cache）
 ├── agent_output.py   # --json 输出 schema（mediascribe.agent-output/v1）
 ├── learn.py          # 术语库/题材词表引擎：SAFE/contextual 两级替换、题材 prompt

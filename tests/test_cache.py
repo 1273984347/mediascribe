@@ -19,12 +19,17 @@ class TestCacheExtras:
         assert cache.get_stats() == {"total": 0, "success": 0, "failed": 0}
 
     def test_mark_processed_writes_to_disk(self, tmp_path):
+        import json
+
         from mediascribe.batch_cache import ProcessCache
 
         cache = ProcessCache(cache_dir=tmp_path)
         cache.mark_processed("v1", "http://x/1", "t.md", "a.mp3", success=True)
         assert cache.is_processed("v1")
-        rec = cache.get_processed("v1")
+        # 落盘内容即持久化契约：直接读缓存文件校验记录字段
+        rec = json.loads((tmp_path / "processed_videos.json").read_text(encoding="utf-8"))[
+            "videos"
+        ]["v1"]
         assert rec["transcript"] == "t.md" and rec["success"] is True
         # Stats reflect it
         assert cache.get_stats() == {"total": 1, "success": 1, "failed": 0}

@@ -6,7 +6,6 @@ Cross-platform compatibility utilities
 import os
 import platform
 import shutil
-import sys
 from pathlib import Path
 from typing import Optional
 
@@ -23,96 +22,9 @@ def get_os() -> str:
     return "unknown"
 
 
-def is_windows() -> bool:
-    return get_os() == "windows"
-
-
-def is_macos() -> bool:
-    return get_os() == "macos"
-
-
-def is_linux() -> bool:
-    return get_os() == "linux"
-
-
 def check_ffmpeg() -> bool:
     """Check if ffmpeg is installed and accessible"""
     return shutil.which("ffmpeg") is not None
-
-
-def find_ffmpeg() -> Optional[Path]:
-    """Find ffmpeg executable path"""
-    # First try PATH
-    ffmpeg_path = shutil.which("ffmpeg")
-    if ffmpeg_path:
-        return Path(ffmpeg_path)
-
-    # Common installation paths
-    common_paths = {
-        "windows": [
-            r"C:\ffmpeg\bin\ffmpeg.exe",
-            r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
-            r"C:\Program Files (x86)\ffmpeg\bin\ffmpeg.exe",
-        ],
-        "macos": [
-            "/usr/local/bin/ffmpeg",
-            "/opt/homebrew/bin/ffmpeg",
-            "/usr/bin/ffmpeg",
-        ],
-        "linux": [
-            "/usr/bin/ffmpeg",
-            "/usr/local/bin/ffmpeg",
-            "/snap/bin/ffmpeg",
-        ],
-    }
-
-    os_name = get_os()
-    for p in common_paths.get(os_name, []):
-        if Path(p).exists():
-            return Path(p)
-
-    return None
-
-
-def install_ffmpeg_instructions() -> str:
-    """Get OS-specific ffmpeg installation instructions"""
-    os_name = get_os()
-
-    if os_name == "windows":
-        return (
-            "FFmpeg is not found. To install:\n"
-            "1. Download from https://www.gyan.dev/ffmpeg/builds/\n"
-            "2. Extract to C:\\ffmpeg\\\n"
-            "3. Add C:\\ffmpeg\\bin to PATH\n"
-            "\nOr use chocolatey: choco install ffmpeg\n"
-            "Or use scoop: scoop install ffmpeg"
-        )
-    elif os_name == "macos":
-        return (
-            "FFmpeg is not found. To install:\n"
-            "1. Using Homebrew: brew install ffmpeg\n"
-            "2. Using MacPorts: sudo port install ffmpeg"
-        )
-    elif os_name == "linux":
-        return (
-            "FFmpeg is not found. To install:\n"
-            "1. Ubuntu/Debian: sudo apt install ffmpeg\n"
-            "2. Fedora: sudo dnf install ffmpeg\n"
-            "3. Arch: sudo pacman -S ffmpeg"
-        )
-    return "FFmpeg is not found. Please install it for your OS."
-
-
-def normalize_path(path: str) -> Path:
-    """
-    Normalize a file path (handle Windows/Unix differences)
-    """
-    p = Path(path)
-    # Expand ~ and environment variables
-    p = p.expanduser()
-    # Resolve to absolute path
-    p = p.resolve()
-    return p
 
 
 def safe_filename(name: str) -> str:
@@ -165,23 +77,6 @@ def safe_filename(name: str) -> str:
         name = name[:200]
 
     return name.strip()
-
-
-def check_python_version(min_version: tuple = (3, 8)) -> bool:
-    """Check if Python version meets minimum requirements"""
-    return sys.version_info >= min_version
-
-
-def get_python_info() -> dict:
-    """Get Python and platform info"""
-    return {
-        "python_version": platform.python_version(),
-        "python_implementation": platform.python_implementation(),
-        "os": get_os(),
-        "os_version": platform.version(),
-        "machine": platform.machine(),
-        "ffmpeg_available": check_ffmpeg(),
-    }
 
 
 def free_disk_mb(path: Path) -> Optional[int]:

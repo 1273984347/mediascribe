@@ -83,24 +83,28 @@ class TestWechatMpJsContentNestedDiv:
 
 class TestUrlUtilsHostMatching:
     def test_userinfo_bypass_blocked(self):
-        from mediascribe.url_utils import is_short_url, resolve_short_url
+        from mediascribe.url_utils import is_short_link, resolve_short_url
 
         # 实际主机是 127.0.0.1，不算短链：resolve 直接透传（不发起网络请求）
-        assert is_short_url("http://b23.tv@127.0.0.1/") is False
+        assert is_short_link("http://b23.tv@127.0.0.1/") is False
         assert resolve_short_url("http://b23.tv@127.0.0.1/") == "http://b23.tv@127.0.0.1/"
 
     def test_path_substring_not_short(self):
-        from mediascribe.url_utils import is_short_url, normalize_url
+        from mediascribe.url_utils import is_short_link, resolve_short_url
 
-        assert is_short_url("https://www.bilibili.com/b23.tv") is False
-        assert normalize_url("https://www.bilibili.com/b23.tv") == "https://www.bilibili.com/b23.tv"
+        assert is_short_link("https://www.bilibili.com/b23.tv") is False
+        # 路径里的 b23.tv 不触发重定向解析（离线透传）
+        assert (
+            resolve_short_url("https://www.bilibili.com/b23.tv")
+            == "https://www.bilibili.com/b23.tv"
+        )
 
     def test_real_short_domains_still_match(self):
-        from mediascribe.url_utils import is_short_url
+        from mediascribe.url_utils import is_short_link
 
-        assert is_short_url("https://b23.tv/abc") is True
-        assert is_short_url("https://www.b23.tv/abc") is True  # 子域仍算
-        assert is_short_url("https://v.douyin.com/xyz/") is True
+        assert is_short_link("https://b23.tv/abc") is True
+        assert is_short_link("https://www.b23.tv/abc") is True  # 子域仍算
+        assert is_short_link("https://v.douyin.com/xyz/") is True
 
 
 # ---------------------------------------------------------------------------

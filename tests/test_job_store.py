@@ -1,7 +1,7 @@
 """P1-3(2026-11-20 架构评审)— :mod:`mediascribe.web.job_store` 任务表测试。
 
 覆盖:
-1. CRUD 基本回路(upsert / mark_terminal / get / list)
+1. CRUD 基本回路(upsert / commit_event 终态投影 / get / list)
 2. 启动重放:unfinished → lost 终态,已终态行不动
 3. purge:只清超过保留窗口的终态行,进行中的行永不清理
 4. Web 集成:重启后 /api/jobs 列出历史、result 端点回源 out 文件
@@ -303,17 +303,38 @@ class TestJobStoreBasics(unittest.TestCase):
         self.assertEqual(row["out_path"], "/tmp/a.md")
         self.assertEqual(row["finished"], 0)
 
-    def test_mark_terminal_roundtrip(self):
+    @staticmethod
+    def _commit_snapshot(store: JobStore, job_id: str, seq: int, snapshot: dict) -> None:
+        """走产品终态路径（commit_event 的 snapshot 投影）写一行 job 状态。"""
+        store.commit_event(
+            JobEvent(
+                event_id=f"seed-{job_id}-{seq}",
+                job_id=job_id,
+                attempt_id="a1",
+                seq=seq,
+                type="test_snapshot",
+                payload={},
+                created_at=time.time(),
+            ),
+            snapshot=snapshot,
+        )
+
+    def test_terminal_columns_via_commit_event(self):
         self.store.upsert("j1", "u", out_path="/x.md")
-        self.store.mark_terminal("j1", finished=True, out_path="/x.md", engine="fw", title="T")
+        self._commit_snapshot(
+            self.store,
+            "j1",
+            1,
+            {"finished": 1, "out_path": "/x.md", "engine": "fw", "title": "T"},
+        )
         row = self.store.get("j1")
         self.assertEqual(row["finished"], 1)
         self.assertEqual(row["engine"], "fw")
         self.assertEqual(row["title"], "T")
-        # error 的 COALESCE 语义:后写 None 不覆盖已有 error
+        # snapshot 里没给的列不被覆盖：error 先写后,不含 error 的终态投影不动它
         self.store.upsert("j2", "u2")
-        self.store.mark_terminal("j2", finished=True, error="boom")
-        self.store.mark_terminal("j2", finished=True)
+        self._commit_snapshot(self.store, "j2", 1, {"finished": 1, "error": "boom"})
+        self._commit_snapshot(self.store, "j2", 2, {"finished": 1})
         self.assertEqual(self.store.get("j2")["error"], "boom")
 
     def test_recover_interrupted_preserves_checkpoint_and_marks_resumable(self):
@@ -361,7 +382,7 @@ class TestJobStoreBasics(unittest.TestCase):
         control = JobControl(self.store, ProgressRegistry())
         self.store.upsert("a", "u1")
         self.store.upsert("b", "u2")
-        self.store.mark_terminal("b", finished=True)
+        self._commit_snapshot(self.store, "b", 1, {"finished": 1})
         n = control.recover_interrupted()
         self.assertEqual(n, 1)
         a = self.store.get("a")
@@ -376,7 +397,7 @@ class TestJobStoreBasics(unittest.TestCase):
 
     def test_purge_keeps_running_jobs(self):
         self.store.upsert("old", "u1")
-        self.store.mark_terminal("old", finished=True)
+        self._commit_snapshot(self.store, "old", 1, {"finished": 1})
         self.store.upsert("running", "u2")  # 未终态
         # 把 old 的 updated_at 拨到窗口之外(独立短连接,不动被测对象内部)
         import sqlite3

@@ -19,14 +19,12 @@ batch 三处且无一处汇总 —— 本模块把**名字、双语说明、是�
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict
 
 __all__ = [
     "ENV_VARS",
     "LEGACY_PREFIXES",
     "BATCH_SUFFIXES",
-    "iter_all_names",
-    "describe",
     "current_value",
     "canonical_name",
 ]
@@ -206,27 +204,6 @@ def canonical_name(name: str) -> str:
         if name.startswith(prefix):
             return "MEDIASCRIBE_BATCH_" + name[len(prefix) :]
     return name
-
-
-def iter_all_names() -> Iterator[str]:
-    """正名 + legacy 展开名的全量迭代（doctor 汇总 / 一致性测试用）。"""
-    yield from ENV_VARS
-    for prefix in LEGACY_PREFIXES:
-        for suffix in BATCH_SUFFIXES:
-            yield prefix + suffix
-
-
-def describe(name: str, lang: Optional[str] = None) -> str:
-    """取变量说明（双语；legacy 名回落到对应正名的说明）。"""
-    from .i18n import _current_lang  # noqa: PLC0415  # 避免顶层环
-
-    if lang is None:
-        lang = _current_lang
-    entry = ENV_VARS.get(canonical_name(name))
-    if entry is None:
-        return ""
-    desc: Dict[str, str] = entry["desc"]
-    return str(desc.get(lang) or desc["en"])
 
 
 def current_value(name: str) -> str:

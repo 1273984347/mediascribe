@@ -4,21 +4,19 @@
 回归样例。四组性质:
 
 1. ``sanitize_filename`` — 输出永不含路径分隔符/父目录引用, 永非空
-2. ``safe_join_path`` — 结果为 None 或严格落在 base 内(防穿越)
-3. 术语替换幂等性 — 当所有 right 不含任何 wrong 时, 应用两次 == 一次
-4. ``match_platform`` vs ``TRUSTED_DOMAINS`` — 平台指纹与域名白名单
+2. 术语替换幂等性 — 当所有 right 不含任何 wrong 时, 应用两次 == 一次
+3. ``match_platform`` vs ``TRUSTED_DOMAINS`` — 平台指纹与域名白名单
    对任意生成 URL 保持一致
-5. ``get_prompt_terms`` 预算钳制 — 任意 budget 下输出不超过预算硬顶
+4. ``get_prompt_terms`` 预算钳制 — 任意 budget 下输出不超过预算硬顶
 """
 
-import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from mediascribe.security import TRUSTED_DOMAINS, safe_join_path, sanitize_filename
+from mediascribe.security import TRUSTED_DOMAINS, sanitize_filename
 from mediascribe.url_utils import _PLATFORM_FINGERPRINTS, host_matches, match_platform
 
 # ---------------------------------------------------------------------------
@@ -60,35 +58,7 @@ class TestSanitizeFilenameProperties:
 
 
 # ---------------------------------------------------------------------------
-# 2. safe_join_path
-# ---------------------------------------------------------------------------
-
-
-class TestSafeJoinPathProperties:
-    @settings(max_examples=300, deadline=None)
-    @given(parts=st.lists(funny_text, min_size=0, max_size=4))
-    def test_result_never_escapes_base(self, parts):
-        with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
-            result = safe_join_path(base, *parts)
-            if result is None:
-                return
-            resolved_base = base.resolve()
-            assert result.resolve().is_relative_to(resolved_base), (
-                f"逃逸: base={resolved_base} result={result.resolve()} parts={parts!r}"
-            )
-
-    def test_explicit_traversal_returns_none_or_contained(self):
-        with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
-            assert safe_join_path(base, "..", "..", "x") is None
-            assert safe_join_path(base, "a", "..", "..", "..", "b") is None
-            inside = safe_join_path(base, "sub", "file.txt")
-            assert inside is not None and inside.is_relative_to(base.resolve())
-
-
-# ---------------------------------------------------------------------------
-# 3. 术语替换幂等性 (post_process_transcript, 冲刺 A4 的 luding 教训面)
+# 2. 术语替换幂等性 (post_process_transcript, 冲刺 A4 的 luding 教训面)
 # ---------------------------------------------------------------------------
 
 _REPLACE_ALPHABET = ["甲", "乙", "丙", "丁", "戊"]

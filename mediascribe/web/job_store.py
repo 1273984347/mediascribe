@@ -474,48 +474,6 @@ class JobStore:
             ).fetchone()
         return json.loads(row["payload_json"]) if row is not None else None
 
-    def mark_terminal(
-        self,
-        job_id: str,
-        *,
-        finished: bool = True,
-        cancelled: bool = False,
-        error: Optional[str] = None,
-        out_path: Optional[str] = None,
-        engine: Optional[str] = None,
-        title: Optional[str] = None,
-        stage: Optional[str] = None,
-    ) -> None:
-        """Write legacy terminal columns; JobControl owns event-sourced transitions."""
-        now = time.time()
-        with self._lock, self._write_conn() as conn:
-            conn.execute(
-                """
-                UPDATE jobs SET
-                    finished = ?,
-                    cancelled = ?,
-                    error = COALESCE(?, error),
-                    out_path = COALESCE(?, out_path),
-                    engine = COALESCE(?, engine),
-                    title = COALESCE(?, title),
-                    stage = COALESCE(?, stage),
-                    updated_at = ?
-                WHERE job_id = ?
-                """,
-                (
-                    1 if finished else 0,
-                    1 if cancelled else 0,
-                    error,
-                    out_path,
-                    engine,
-                    title,
-                    stage,
-                    now,
-                    job_id,
-                ),
-            )
-            conn.commit()
-
     def list_unfinished(self) -> list[dict[str, Any]]:
         """Return durable snapshots whose current attempt has not finished."""
         with self._lock, self._conn() as conn:

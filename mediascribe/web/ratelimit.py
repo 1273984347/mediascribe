@@ -50,24 +50,14 @@ class _RateLimiter:
     def _sweep_locked(self, cutoff: float) -> int:
         """Drop every bucket whose newest timestamp left the window.
 
-        Caller must hold ``_lock``.
+        Called from :meth:`check` at most once per ``sweep_interval``
+        seconds, under ``_lock`` (P2-1).  Returns the number of buckets
+        removed.
         """
         dead = [k for k, b in self._buckets.items() if not b or b[-1] <= cutoff]
         for k in dead:
             self._buckets.pop(k, None)
         return len(dead)
-
-    def sweep(self) -> int:
-        """Periodic full-map cleanup of expired buckets (P2-1).
-
-        Called automatically from :meth:`check` at most once per
-        ``sweep_interval`` seconds; exposed separately for tests and
-        ops tooling.  Returns the number of buckets removed.
-        """
-        now = time.monotonic()
-        with self._lock:
-            self._last_sweep = now
-            return self._sweep_locked(now - self.window_seconds)
 
     def check(self, client_id: str) -> tuple[bool, int, float]:
         """Return ``(allowed, remaining, retry_after_seconds)``.

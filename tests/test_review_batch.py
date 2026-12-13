@@ -121,7 +121,7 @@ class TestProcessCacheFailedRetryable:
         # v1 失败 → 重新纳入待处理（可重试）；v2 从未处理 → 照常纳入
         assert [v["video_id"] for v in cache.filter_unprocessed(videos)] == ["v1", "v2"]
         # 记录仍保留（统计可见），只是不算已处理
-        assert cache.get_processed("v1")["success"] is False
+        assert cache.get_stats() == {"total": 1, "success": 0, "failed": 1}
 
         # 落盘后重新加载，依旧可重试
         again = ProcessCache(cache_dir=tmp_path)

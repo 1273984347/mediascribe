@@ -167,8 +167,8 @@ class TestAgentOutputStatsPartial(unittest.TestCase):
         self.assertEqual(s["failed"], 1)
 
 
-class TestAddVideoForPlatform(unittest.TestCase):
-    """add_video_for_platform 便捷方法"""
+class TestAddVideoRecord(unittest.TestCase):
+    """add_video 记录形状（schema 字段齐全）"""
 
     def test_writes_full_record(self):
         from mediascribe.agent_output import (
@@ -179,14 +179,17 @@ class TestAddVideoForPlatform(unittest.TestCase):
         )
 
         out = AgentOutput(command="test")
-        out.add_video_for_platform(
-            video_id="w1",
-            url="https://mp.weixin.qq.com/s?x",
-            platform=PLATFORM_WECHAT_MP,
-            status=STATUS_SUCCESS,
-            stage=STAGE_TEXT_EXTRACT,
-            transcript="output/transcripts/w1.md",
-            audio="output/audio/w1.txt",
+        out.add_video(
+            {
+                "video_id": "w1",
+                "url": "https://mp.weixin.qq.com/s?x",
+                "platform": PLATFORM_WECHAT_MP,
+                "status": STATUS_SUCCESS,
+                "stage": STAGE_TEXT_EXTRACT,
+                "transcript": "output/transcripts/w1.md",
+                "audio": "output/audio/w1.txt",
+                "error": None,
+            }
         )
         self.assertEqual(len(out._videos), 1)
         v = out._videos[0]

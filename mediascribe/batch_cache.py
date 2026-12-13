@@ -75,10 +75,6 @@ class ProcessCache:
         record = self._cache_data["videos"].get(video_id)
         return bool(record and record.get("failure_class") == "gone")
 
-    def get_processed(self, video_id: str) -> Optional[dict]:
-        """获取已处理的记录"""
-        return self._cache_data["videos"].get(video_id)
-
     def mark_processed(
         self,
         video_id: str,

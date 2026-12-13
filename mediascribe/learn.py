@@ -519,10 +519,6 @@ class LearnedTermsDB:
             if c.should_apply() and (not c.theme or c.theme in selected)
         }
 
-    def get_unconfirmed(self) -> list[Correction]:
-        """获取待确认的校正列表。"""
-        return [c for c in self.terms.values() if not c.confirmed]
-
     def stats(self) -> dict[str, int]:
         """统计信息。"""
         return {

@@ -4,7 +4,6 @@ Security utilities
 """
 
 import re
-from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -152,75 +151,6 @@ def sanitize_filename(name: str, max_length: int = 200) -> str:
         return "unnamed"
 
     return cleaned
-
-
-def safe_join_path(base: Path, *parts: str) -> Optional[Path]:
-    """
-    Safely join paths to prevent path traversal.
-
-    Args:
-        base: Base directory
-        *parts: Path components to join
-
-    Returns:
-        Joined path or None if traversal detected. Also ``None`` when the
-        target cannot be constructed at all (e.g. NUL bytes in a component
-        raise ``OSError``) — an unbuildable path is an unsafe path
-        (property-test counterexample, sprint A3 2026-12-09).
-    """
-    base = base.resolve()
-    try:
-        target = base.joinpath(*parts).resolve()
-    except (OSError, ValueError):
-        # NUL 字节等非法路径成分: 无法构造合法目标 == 不安全
-        return None
-
-    # Check that target is within base
-    try:
-        target.relative_to(base)
-    except ValueError:
-        return None
-
-    return target
-
-
-def validate_video_id(video_id: str) -> bool:
-    """
-    Validate that a video ID is well-formed.
-
-    Args:
-        video_id: Video ID (e.g., BV1xxx or numeric)
-
-    Returns:
-        True if valid
-    """
-    if not video_id or not isinstance(video_id, str):
-        return False
-
-    # BV 号
-    if video_id.startswith("BV"):
-        return bool(re.match(r"^BV[A-Za-z0-9]{10}$", video_id))
-
-    # Numeric ID
-    return bool(re.match(r"^\d{10,25}$", video_id))
-
-
-def limit_string_length(s: str, max_length: int = 1000) -> str:
-    """
-    Limit string length to prevent memory exhaustion.
-
-    Args:
-        s: String to limit
-        max_length: Maximum length
-
-    Returns:
-        Truncated string
-    """
-    if not isinstance(s, str):
-        return ""
-    if len(s) > max_length:
-        return s[:max_length]
-    return s
 
 
 def check_url_safety(url: str, allowed_domains: Optional[set] = None) -> tuple:

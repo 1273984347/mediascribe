@@ -8,17 +8,14 @@ from __future__ import annotations
 
 
 class TestLoggerExtras:
-    def test_get_logger_returns_same_instance(self):
-        from mediascribe.logger import get_logger
+    def test_module_level_log_is_a_logger(self):
+        from mediascribe.logger import Logger, log
 
-        a = get_logger()
-        b = get_logger()
-        assert a is b
+        assert isinstance(log, Logger)
 
     def test_logger_set_level_and_quiet(self, tmp_path):
-        from mediascribe.logger import get_logger
+        from mediascribe.logger import log
 
-        log = get_logger()
         # The console handler is at index 0.
         log.set_level("DEBUG")
         log.set_quiet(True)
@@ -26,9 +23,8 @@ class TestLoggerExtras:
         log.set_level("WARNING")
 
     def test_logger_add_file_handler(self, tmp_path):
-        from mediascribe.logger import get_logger
+        from mediascribe.logger import log
 
-        log = get_logger()
         log_file = tmp_path / "subdir" / "log.txt"
         log.add_file_handler(log_file)
         # The parent dir was created on demand.

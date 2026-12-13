@@ -21,9 +21,6 @@ logger = logging.getLogger(__name__)
 # 需要重定向解析的短链域名（精确到主机名，含子域）
 _RESOLVABLE_SHORT_DOMAINS = ("b23.tv", "v.douyin.com")
 
-# 常见短链域名（is_short_url 判断用）
-_SHORT_DOMAINS = ("b23.tv", "v.douyin.com", "t.cn", "youtu.be")
-
 # 平台 URL 指纹（单一事实来源）：平台名 → 平台域名列表。
 #
 # batch_cli._detect_platform / mcp_server._tool_detect_platform /
@@ -98,8 +95,7 @@ def is_short_link(url: str) -> bool:
 
     供 web 层在提交时对短链的*最终*重定向目标做 SSRF 复查 ——
     原始 hostname 合法不代表重定向目标合法(开放重定向/域名接管场景)。
-    与 ``is_short_url``(_SHORT_DOMAINS, 仅识别)不同, 这里只匹配
-    真正会被跟随的 ``_RESOLVABLE_SHORT_DOMAINS``。
+    只匹配真正会被跟随的 ``_RESOLVABLE_SHORT_DOMAINS``。
     """
     return _host_matches(url, _RESOLVABLE_SHORT_DOMAINS)
 
@@ -190,19 +186,6 @@ def _extract_page(url: str) -> Optional[int]:
     return page if page > 1 else None
 
 
-def is_short_url(url: str) -> bool:
-    """
-    判断是否是短链接（按主机名精确匹配，含子域）
-
-    Args:
-        url: URL
-
-    Returns:
-        是否是短链接
-    """
-    return _host_matches(url, _SHORT_DOMAINS)
-
-
 def normalize_bilibili_url(url: str) -> tuple[Optional[str], Optional[str]]:
     """
     规范化 Bilibili URL
@@ -231,31 +214,3 @@ def normalize_bilibili_url(url: str) -> tuple[Optional[str], Optional[str]]:
         return standard_url, bvid
 
     return real_url, None
-
-
-def normalize_url(url: str) -> Optional[str]:
-    """
-    通用 URL 规范化（支持 Bilibili、抖音等
-
-    Args:
-        url: 原始 URL
-
-    Returns:
-        规范化后的 URL
-    """
-    # 先解析短链接
-    real_url = resolve_short_url(url)
-    if not real_url:
-        real_url = url
-
-    # 检查是否是 Bilibili（按主机名精确匹配）并提取 BV 号
-    if _host_matches(real_url, ("bilibili.com", "b23.tv")):
-        bvid = extract_bvid(real_url)
-        if bvid:
-            standard = f"https://www.bilibili.com/video/{bvid}"
-            page = _extract_page(real_url)
-            if page:
-                standard += f"?p={page}"
-            return standard
-
-    return real_url

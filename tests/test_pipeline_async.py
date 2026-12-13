@@ -114,7 +114,8 @@ class TestFromSync(unittest.TestCase):
             p = Pipeline(settings=_fake_settings(tmp), transcriber=_fake_transcriber())
             ap = from_sync(p)
             self.assertIsInstance(ap, AsyncPipeline)
-            self.assertIs(ap.build_sync_equivalent(), p)
+            # from_sync 包装的就是传入的那个 Pipeline（私有属性，身份断言）
+            self.assertIs(ap._sync, p)
             self.assertGreaterEqual(ap.max_concurrent, 1)
 
 
@@ -488,7 +489,8 @@ class TestGpuHealthCache(unittest.TestCase):
             return_value={"available": False, "device": "cpu"},
         ):
             cache.get()
-        cache.invalidate()
+        # 无公开作废 API：直接把 TTL 时间戳拨回 0 强制过期（私有字段，本类即私有）
+        cache._expires_at = 0.0
         with mock.patch(
             "mediascribe.pipeline_async.gpu_health",
             return_value={"available": True, "device": "cuda"},

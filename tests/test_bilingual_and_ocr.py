@@ -35,12 +35,14 @@ class TestAgentOutputBilingual(unittest.TestCase):
         i18n.set_language(self._prev)
 
     def test_bilingual_off_by_default(self):
-        self.out.add_video_for_platform(
-            video_id="v1",
-            url="https://x",
-            platform="youtube",
-            status="success",
-            stage="download",
+        self.out.add_video(
+            {
+                "video_id": "v1",
+                "url": "https://x",
+                "platform": "youtube",
+                "status": "success",
+                "stage": "download",
+            }
         )
         d = self.out.to_dict()
         v = d["videos"][0]
@@ -50,12 +52,14 @@ class TestAgentOutputBilingual(unittest.TestCase):
 
     def test_bilingual_en(self):
         self.out.set_bilingual(True, lang="en")
-        self.out.add_video_for_platform(
-            video_id="v1",
-            url="https://x",
-            platform="youtube",
-            status="success",
-            stage="download",
+        self.out.add_video(
+            {
+                "video_id": "v1",
+                "url": "https://x",
+                "platform": "youtube",
+                "status": "success",
+                "stage": "download",
+            }
         )
         d = self.out.to_dict()
         v = d["videos"][0]
@@ -69,12 +73,14 @@ class TestAgentOutputBilingual(unittest.TestCase):
 
     def test_bilingual_zh(self):
         self.out.set_bilingual(True, lang="zh")
-        self.out.add_video_for_platform(
-            video_id="v2",
-            url="https://mp.weixin.qq.com/s?x",
-            platform="wechat_mp",
-            status="success",
-            stage="text_extract",
+        self.out.add_video(
+            {
+                "video_id": "v2",
+                "url": "https://mp.weixin.qq.com/s?x",
+                "platform": "wechat_mp",
+                "status": "success",
+                "stage": "text_extract",
+            }
         )
         d = self.out.to_dict()
         v = d["videos"][0]
@@ -84,11 +90,8 @@ class TestAgentOutputBilingual(unittest.TestCase):
 
     def test_bilingual_partial_status(self):
         self.out.set_bilingual(True, lang="zh")
-        self.out.add_video_for_platform(
-            video_id="v3",
-            url="https://x",
-            platform="wechat_mp",
-            status="partial",
+        self.out.add_video(
+            {"video_id": "v3", "url": "https://x", "platform": "wechat_mp", "status": "partial"}
         )
         d = self.out.to_dict()
         self.assertEqual(d["videos"][0]["status_label"], "部分完成")
@@ -97,12 +100,14 @@ class TestAgentOutputBilingual(unittest.TestCase):
         from mediascribe.agent_output import PLATFORM_WECHAT_MP, STAGE_OCR
 
         self.out.set_bilingual(True, lang="en")
-        self.out.add_video_for_platform(
-            video_id="v4",
-            url="https://x",
-            platform=PLATFORM_WECHAT_MP,
-            status="success",
-            stage=STAGE_OCR,
+        self.out.add_video(
+            {
+                "video_id": "v4",
+                "url": "https://x",
+                "platform": PLATFORM_WECHAT_MP,
+                "status": "success",
+                "stage": STAGE_OCR,
+            }
         )
         d = self.out.to_dict()
         self.assertEqual(d["videos"][0]["stage_label"], "OCR-ing images")
@@ -110,12 +115,14 @@ class TestAgentOutputBilingual(unittest.TestCase):
     def test_bilingual_emit_json(self):
         """emit() 应该直接输出含 *_label 字段的合法 JSON。"""
         self.out.set_bilingual(True, lang="zh")
-        self.out.add_video_for_platform(
-            video_id="v5",
-            url="https://x",
-            platform="xiaohongshu",
-            status="success",
-            stage="media_url",
+        self.out.add_video(
+            {
+                "video_id": "v5",
+                "url": "https://x",
+                "platform": "xiaohongshu",
+                "status": "success",
+                "stage": "media_url",
+            }
         )
         buf = io.StringIO()
         self.out.emit(stream=buf)
@@ -131,8 +138,17 @@ class TestAgentOutputBilingual(unittest.TestCase):
 
         i18n.set_language("en")
         self.out.set_bilingual(True, lang="zh")
-        self.out.add_video_for_platform(
-            video_id="v6", url="x", platform="youtube", status="success"
+        self.out.add_video(
+            {
+                "video_id": "v6",
+                "url": "x",
+                "platform": "youtube",
+                "status": "success",
+                "stage": None,
+                "transcript": None,
+                "audio": None,
+                "error": None,
+            }
         )
         # 触发 to_dict() 切换到 zh
         self.out.to_dict()

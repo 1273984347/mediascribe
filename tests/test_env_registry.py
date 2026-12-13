@@ -16,8 +16,6 @@ from mediascribe.env_registry import (
     ENV_VARS,
     LEGACY_PREFIXES,
     canonical_name,
-    describe,
-    iter_all_names,
 )
 
 PKG_DIR = Path(__file__).resolve().parent.parent / "mediascribe"
@@ -34,7 +32,10 @@ class TestEnvRegistryConsistency:
             found |= set(_ENV_NAME_RE.findall(text))
         # 裸前缀占位(如 docstring 里的 "MEDIASCRIBE_LLM_")不算变量名
         found = {n for n in found if not n.endswith("_")}
-        registered = set(iter_all_names()) | set(ENV_VARS)
+        # 注册全集 = 正名 + legacy 前缀展开(与 iter 语义一致, 内联枚举)
+        registered = set(ENV_VARS) | {
+            prefix + suffix for prefix in LEGACY_PREFIXES for suffix in BATCH_SUFFIXES
+        }
         missing = sorted(found - registered)
         assert not missing, f"源码使用了注册表之外的环境变量(补进 env_registry.ENV_VARS): {missing}"
 
@@ -47,12 +48,6 @@ class TestEnvRegistryConsistency:
         for prefix in LEGACY_PREFIXES:
             for suffix in BATCH_SUFFIXES:
                 assert canonical_name(prefix + suffix) == "MEDIASCRIBE_BATCH_" + suffix
-
-    def test_describe_falls_back_to_en_for_unknown_lang(self):
-        assert (
-            describe("MEDIASCRIBE_WORKSPACE", lang="xx")
-            == ENV_VARS["MEDIASCRIBE_WORKSPACE"]["desc"]["en"]
-        )
 
     def test_registry_covers_batch_suffixes(self):
         for suffix in BATCH_SUFFIXES:

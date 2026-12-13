@@ -19,13 +19,6 @@ class TestPlatformDetection(unittest.TestCase):
         os_name = get_os()
         self.assertIn(os_name, ["windows", "macos", "linux", "unknown"])
 
-    def test_platform_helpers(self):
-        from mediascribe.platform_compat import is_linux, is_macos, is_windows
-
-        # At least one should be True (except on unknown systems)
-        results = [is_windows(), is_macos(), is_linux()]
-        self.assertTrue(any(results) or all(r is False for r in results))
-
 
 class TestFFmpeg(unittest.TestCase):
     """FFmpeg detection tests"""
@@ -36,41 +29,6 @@ class TestFFmpeg(unittest.TestCase):
         # Just test that it doesn't throw
         result = check_ffmpeg()
         self.assertIsInstance(result, bool)
-
-    def test_find_ffmpeg(self):
-        from mediascribe.platform_compat import find_ffmpeg
-
-        # Just test that it doesn't throw
-        result = find_ffmpeg()
-        # Could be None if not installed
-        self.assertTrue(result is None or isinstance(result, Path))
-
-    def test_install_instructions(self):
-        from mediascribe.platform_compat import install_ffmpeg_instructions
-
-        result = install_ffmpeg_instructions()
-        self.assertIsInstance(result, str)
-        self.assertGreater(len(result), 0)
-        # Should mention ffmpeg
-        self.assertIn("ffmpeg", result.lower())
-
-
-class TestPathNormalization(unittest.TestCase):
-    """Path normalization tests"""
-
-    def test_normalize_path(self):
-        from mediascribe.platform_compat import normalize_path
-
-        # Should handle ~ and relative paths
-        p = normalize_path(".")
-        self.assertIsInstance(p, Path)
-        self.assertTrue(p.is_absolute())
-
-    def test_normalize_with_tilde(self):
-        from mediascribe.platform_compat import normalize_path
-
-        p = normalize_path("~/test")
-        self.assertIsInstance(p, Path)
 
 
 class TestSafeFilename(unittest.TestCase):
@@ -166,25 +124,6 @@ class TestI18n(unittest.TestCase):
         result = t("NONEXISTENT_KEY")
         # Should return the key as fallback
         self.assertIn("NONEXISTENT_KEY", result)
-
-
-class TestEnvironment(unittest.TestCase):
-    """Environment tests"""
-
-    def test_python_version_check(self):
-        from mediascribe.platform_compat import check_python_version
-
-        # Should pass for Python 3.8+
-        self.assertTrue(check_python_version((3, 8)))
-
-    def test_python_info(self):
-        from mediascribe.platform_compat import get_python_info
-
-        info = get_python_info()
-        self.assertIsInstance(info, dict)
-        self.assertIn("python_version", info)
-        self.assertIn("os", info)
-        self.assertIn("ffmpeg_available", info)
 
 
 if __name__ == "__main__":

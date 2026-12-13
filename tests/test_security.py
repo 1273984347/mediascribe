@@ -8,30 +8,7 @@ from __future__ import annotations
 
 
 class TestSecurityExtras:
-    """Edge cases for safe_join_path, validate_video_id, check_url_safety."""
-
-    def test_safe_join_path_blocks_traversal(self, tmp_path):
-        from mediascribe.security import safe_join_path
-
-        # OK: inside base
-        p = safe_join_path(tmp_path, "a", "b.txt")
-        assert p is not None
-        assert p == (tmp_path / "a" / "b.txt").resolve()
-        # Escape attempt
-        assert safe_join_path(tmp_path, "..", "outside.txt") is None
-        assert safe_join_path(tmp_path, "..", "..", "etc", "passwd") is None
-
-    def test_validate_video_id(self):
-        from mediascribe.security import validate_video_id
-
-        assert validate_video_id("BV1Nd596vEyU") is True
-        assert validate_video_id("BV1") is False  # too short
-        assert validate_video_id("1234567890123") is True
-        assert validate_video_id("123") is False  # too short
-        assert validate_video_id("") is False
-        assert validate_video_id(None) is False  # type: ignore[arg-type]
-        # Bad char
-        assert validate_video_id("BV1abcdefghi!") is False
+    """Edge cases for check_url_safety / sanitize_filename."""
 
     def test_check_url_safety_trusted_subdomain(self):
         from mediascribe.security import check_url_safety
@@ -71,11 +48,3 @@ class TestSecurityExtras:
         out = sanitize_filename(long, max_length=50)
         assert len(out) <= 50
         assert out.endswith(".mp4")
-
-    def test_limit_string_length_non_string_returns_empty(self):
-        from mediascribe.security import limit_string_length
-
-        assert limit_string_length(None) == ""  # type: ignore[arg-type]
-        assert limit_string_length(123) == ""  # type: ignore[arg-type]
-        assert limit_string_length("abcdef", 3) == "abc"
-        assert limit_string_length("abc", 10) == "abc"

@@ -6,7 +6,7 @@
 
 import unittest
 
-from mediascribe.url_utils import normalize_bilibili_url, normalize_url
+from mediascribe.url_utils import normalize_bilibili_url
 
 
 class TestBilibiliPageParamPreserved(unittest.TestCase):
@@ -25,8 +25,11 @@ class TestBilibiliPageParamPreserved(unittest.TestCase):
         self.assertEqual(url, "https://www.bilibili.com/video/BV15ocBzQEJJ")
         self.assertEqual(bvid, "BV15ocBzQEJJ")
 
-    def test_normalize_url_keeps_p(self):
-        url = normalize_url("https://www.bilibili.com/video/BV15ocBzQEJJ?p=3&vd_source=x")
+    def test_normalize_url_keeps_p_and_drops_tracker(self):
+        """p 保留、其余跟踪参数（vd_source）照旧清理"""
+        url, _ = normalize_bilibili_url(
+            "https://www.bilibili.com/video/BV15ocBzQEJJ?p=3&vd_source=x"
+        )
         self.assertEqual(url, "https://www.bilibili.com/video/BV15ocBzQEJJ?p=3")
 
     def test_other_query_params_still_dropped(self):

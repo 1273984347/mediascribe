@@ -107,13 +107,14 @@ class TestRateLimiterUnit(unittest.TestCase):
         self.assertTrue(lim.check("client-b")[0])
 
     def test_sweep_removes_expired_buckets(self):
-        """P2-1: sweep() 必须清掉窗口外 client 的 bucket。"""
+        """P2-1: 全表清理必须清掉窗口外 client 的 bucket。"""
         lim = _RateLimiter(max_requests=2, window_seconds=0.05)
         lim.check("client-a")
         lim.check("client-b")
         self.assertEqual(len(lim._buckets), 2)
         time.sleep(0.08)
-        removed = lim.sweep()
+        with lim._lock:
+            removed = lim._sweep_locked(time.monotonic() - lim.window_seconds)
         self.assertEqual(removed, 2)
         self.assertEqual(len(lim._buckets), 0)
 
@@ -121,7 +122,8 @@ class TestRateLimiterUnit(unittest.TestCase):
         lim = _RateLimiter(max_requests=2, window_seconds=60)
         lim.check("client-a")
         lim.check("client-b")
-        removed = lim.sweep()
+        with lim._lock:
+            removed = lim._sweep_locked(time.monotonic() - lim.window_seconds)
         self.assertEqual(removed, 0)
         self.assertEqual(len(lim._buckets), 2)
 

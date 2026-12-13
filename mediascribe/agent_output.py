@@ -269,36 +269,6 @@ class AgentOutput:
         """Append a per-video result."""
         self._videos.append(record)
 
-    def add_video_for_platform(
-        self,
-        *,
-        video_id: str,
-        url: str,
-        platform: str,
-        status: str,
-        stage: Optional[str] = None,
-        transcript: Optional[str] = None,
-        audio: Optional[str] = None,
-        error: Optional[str] = None,
-    ) -> None:
-        """
-        Convenience wrapper that fills in all schema fields from
-        ``platform``/``status``/``stage`` constants. Use this when you
-        want the JSON output to be schema-complete without copy-paste.
-        """
-        self._videos.append(
-            {
-                "video_id": video_id,
-                "url": url,
-                "platform": platform,
-                "status": status,
-                "stage": stage,
-                "transcript": transcript,
-                "audio": audio,
-                "error": error,
-            }
-        )
-
     def add_error(
         self,
         kind: str,
