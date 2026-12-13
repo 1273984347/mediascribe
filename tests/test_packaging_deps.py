@@ -3,6 +3,11 @@
 基础依赖不再含 openai-whisper / torch / torchaudio;
 ``whisper`` extra 收纳引擎栈;``all`` 必须包含 whisper(安装行为与
 瘦身前一致);torch 不在包导入路径上(瘦身后可纯编排层安装)。
+
+2026-12-13 第一性原理清理追加: 基础依赖剔除 ffmpeg-python(全仓零
+import, ffmpeg 只作为系统二进制使用)/tqdm/pyyaml(测试专用, 随 dev);
+whisper extra 剔除 torchaudio(全仓零 import); [mcp]/[test] extras 整体
+删除(mcp_server 是标准库实现, SDK 从未被 import; [test] 是孤儿)。
 """
 
 from __future__ import annotations
@@ -68,17 +73,25 @@ class TestEngineStackIsOptional(unittest.TestCase):
         names = [d.split(">")[0].strip() for d in extras["whisper"]]
         self.assertIn("openai-whisper", names)
         self.assertIn("torch", names)
-        self.assertIn("torchaudio", names)
+        self.assertNotIn("torchaudio", names, "torchaudio 全仓零 import(2026-12-13 清理)")
 
     def test_all_extra_includes_whisper(self):
         extras = _PYPROJECT["project"]["optional-dependencies"]
         all_spec = extras["all"][0]
         self.assertIn("whisper", all_spec, "all 必须拉 whisper(保持瘦身前安装行为)")
+        self.assertNotIn("mcp", all_spec, "[mcp] extra 已删(SDK 从未被 import)")
 
     def test_base_deps_still_have_downloader_stack(self):
         names = _base_dep_names()
-        for required in ("yt-dlp", "playwright", "requests", "ffmpeg-python"):
+        for required in ("yt-dlp", "playwright", "requests"):
             self.assertIn(required, names)
+        for removed in ("ffmpeg-python", "tqdm", "pyyaml"):
+            self.assertNotIn(removed, names, f"{removed} 已于 2026-12-13 清理剔除")
+
+    def test_removed_extras_stay_gone(self):
+        extras = _PYPROJECT["project"]["optional-dependencies"]
+        self.assertNotIn("mcp", extras, "[mcp] 已删(mcp_server 是标准库实现)")
+        self.assertNotIn("test", extras, "[test] 孤儿 extra 已删(与 dev 重复)")
 
 
 class TestWhisperMissingFriendlyError(unittest.TestCase):

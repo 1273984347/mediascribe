@@ -156,7 +156,7 @@ jobs:
         # 不是 torch 本身 —— 原注释把收益说大了。
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,ocr,web,faster-whisper,mcp]"
+          pip install -e ".[dev,ocr,web,faster-whisper]"
       - name: Run unit tests (with coverage)
         # YAML 折叠标量(>)把多行折成一行 — Windows pwsh 不认 ``\`` 续行,
         # 之前尾随的 ``\`` 被当成独立参数(= 盘根目录)让 pytest 扫全盘。
@@ -260,7 +260,7 @@ jobs:
         if: github.event_name != 'schedule' && inputs.nightly_deps != true
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,ocr,web,faster-whisper,mcp]"
+          pip install -e ".[dev,ocr,web,faster-whisper]"
       - name: Install Python deps (nightly environment, whisperx backstop)
         # 用户拍板(2026-11-22): whisperx 回归由 nightly/tag matrix 兜底。
         # matrix job 装 whisperx; nightly cron 在此补装增量, 让夜间
@@ -269,7 +269,7 @@ jobs:
         if: github.event_name == 'schedule' || inputs.nightly_deps == true
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,ocr,web,whisperx,faster-whisper,mcp]"
+          pip install -e ".[dev,ocr,web,whisperx,faster-whisper]"
       - name: Run integration tests (matrix-scoped selection)
         # 2026-11-22 CI 修复: Playwright chromium 四个步骤(cache/resolve/
         # install×2)整体移除 —— 证据链: integration 标记的 15 个 E2E 只调
@@ -330,7 +330,7 @@ jobs:
         # 与其它 job 保持一致: ocr 保留(easyocr → torch, 单测硬依赖)。
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,ocr,web,whisperx,faster-whisper,mcp]"
+          pip install -e ".[dev,ocr,web,whisperx,faster-whisper]"
       - name: Run unit tests
         run: >-
           python -m pytest tests/

@@ -130,7 +130,7 @@ def _check_device() -> None:
             if has_nvidia:
                 hint = (
                     "检测到 NVIDIA 显卡但当前 torch 为 CPU 版 — 执行: "
-                    "pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124"
+                    "pip install torch --index-url https://download.pytorch.org/whl/cu124"
                 )
             else:
                 hint = "NVIDIA 显卡安装 CUDA 版 PyTorch 可提速数倍"

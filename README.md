@@ -54,7 +54,7 @@ pip install "mediascribe[faster-whisper]"
 
 # Web UI / MCP minimal installs also include faster-whisper
 pip install "mediascribe[web,faster-whisper]"
-pip install "mediascribe[mcp,faster-whisper]"
+pip install "mediascribe[faster-whisper]"
 
 # Source install
 git clone https://github.com/1273984347/mediascribe.git
@@ -62,7 +62,7 @@ cd mediascribe
 pip install -e ".[faster-whisper]"
 
 # Full source/development shim (not a pure base-dependency list):
-# expands to -e .[web,faster-whisper,whisper,mcp]
+# expands to -e .[web,faster-whisper,whisper]
 pip install -r requirements.txt
 
 # Install Playwright browser (for Douyin/Bilibili)
@@ -243,7 +243,7 @@ Expose MediaScribe to any MCP-aware agent as native tools:
 
 ```bash
 # Minimal MCP install includes the default ASR engine
-pip install "mediascribe[mcp,faster-whisper]"
+pip install "mediascribe[faster-whisper]"
 
 # Register in your agent's MCP config
 # Claude Code / Cursor / Cline:
@@ -262,7 +262,7 @@ Tools exposed: `transcribe_video`, `batch_transcribe_creator`,
 `get_transcript`, `wiki_list`, `wiki_read_note`, `transcribe_wechat_mp`. The
 server works over **stdio** (default) or **HTTP** (`--transport http --port 8765`)
 and uses the official MCP spec (`protocolVersion: 2024-11-05`). The minimal
-stdio transport can run without the official SDK; `[mcp]` installs it.
+stdio transport is pure standard library — no SDK, no extra needed.
 
 #### MCP tools reference
 
@@ -480,12 +480,12 @@ cd mediascribe
 pip install -e ".[faster-whisper]"
 
 # 完整源码/开发安装 shim（不是纯基础依赖）：
-# 展开为 -e .[web,faster-whisper,whisper,mcp]
+# 展开为 -e .[web,faster-whisper,whisper]
 pip install -r requirements.txt
 
 # Web / MCP 最小安装同样包含 faster-whisper
 pip install "mediascribe[web,faster-whisper]"
-pip install "mediascribe[mcp,faster-whisper]"
+pip install "mediascribe[faster-whisper]"
 
 # 安装 Playwright 浏览器（用于抖音/B站）
 playwright install chromium

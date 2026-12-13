@@ -19,7 +19,12 @@ def test_install_examples_include_an_asr_engine_extra():
     web = _text("docs/web-ui.md")
     mcp = _text("docs/mcp.md")
     assert "mediascribe[web,faster-whisper]" in readme + getting_started + web
-    assert "mediascribe[mcp,faster-whisper]" in readme + getting_started + mcp
+    # [mcp] extra 已删（2026-12-13 清理）：mcp_server 是标准库实现，
+    # 安装示例只要求带 ASR 引擎 extra
+    assert "mediascribe[faster-whisper]" in readme + getting_started + mcp
+    assert "mediascribe[mcp" not in readme + getting_started + mcp + web, (
+        "[mcp] extra 已删除, 文档不得再指引安装它"
+    )
 
 
 def test_model_download_is_documented_as_explicit_opt_in():

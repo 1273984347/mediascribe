@@ -11,7 +11,7 @@ not include an ASR engine. Use `mediascribe[faster-whisper]` for the standard
 minimal install, or combine `web` / `mcp` with `faster-whisper`. `[all]` includes
 the ASR engines, OCR, MCP, Web, and LLM extras, but not `[vad]`.
 `requirements.txt` is a source/development install shim that expands to
-`-e .[web,faster-whisper,whisper,mcp]`; it is not a pure base layer.
+`-e .[web,faster-whisper,whisper]`; it is not a pure base layer.
 
 Batch variables migrated to the `MEDIASCRIBE_BATCH_*` prefix (2026-11-21).
 The legacy `DOUYIN_BATCH_*` (old brand) and `DOYIN_BATCH_*` (typo) prefixes

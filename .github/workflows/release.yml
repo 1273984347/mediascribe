@@ -120,7 +120,7 @@ jobs:
           cache: 'pip'
       # ocr 保留: 与 test.yml 的 unit 选择一致 —— easyocr 带来的 torch
       # 是若干 whisper 缓存用例的硬依赖。
-      - run: pip install -e ".[dev,ocr,web,faster-whisper,mcp]"
+      - run: pip install -e ".[dev,ocr,web,faster-whisper]"
       - name: pytest (unit selection, mirrors test.yml)
         # 与 test.yml unit job 同参: 显式 ignore 掉真实 URL E2E 文件,
         # 不只依赖模块级 marker 在 collection 阶段被筛掉。

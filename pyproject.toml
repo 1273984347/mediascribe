@@ -61,14 +61,8 @@ classifiers = [
 # 不再被迫拉 torch;`pip install "mediascribe[all]"` 行为与旧版一致。
 dependencies = [
     "yt-dlp>=2023.12.30",
-    "ffmpeg-python>=0.2.0",
     "requests>=2.31.0",
     "playwright>=1.40.0,<2",
-    # 1.63 上界已解除(2026-10-03): 当时 py3.11 CI 失败的根因是
-    # test_browser_module 的残留 print-mock + 环境 greenlet 解析,
-    # 产品 API 面稳定; 残留 mock 已删, 1.63 本地实测通过。
-    "tqdm>=4.66.0",
-    "pyyaml>=6.0",
 ]
 
 # Third-party plugins are discovered via entry_points; see docs/plugins.md.
@@ -85,7 +79,6 @@ dependencies = [
 whisper = [
     "openai-whisper>=20250625",
     "torch>=2.0.0,<3",
-    "torchaudio>=2.0.0,<3",
 ]
 # Higher-accuracy ASR engines (optional, user chooses)
 whisperx = [
@@ -106,11 +99,9 @@ ocr = [
     "pytesseract>=0.3.10",
     "easyocr>=1.6.2,<2",
 ]
-# MCP (Model Context Protocol) server support
-mcp = [
-    # 项目下限已是 3.11, 不再需要 python_version 标记
-    "mcp>=0.5.0",
-]
+# MCP (Model Context Protocol) server support —— 2026-12-13 起删除该 extra:
+# mediascribe/mcp_server/ 是手写标准库 JSON-RPC 实现, 从不 import 官方 SDK;
+# stdio transport 开箱即用, extra 装进来的包从未被使用(README 同步说明)。
 # LLM post-process (mediascribe.llm_post_process, OpenAI-compatible API)
 llm = [
     "openai>=1.0.0",
@@ -128,7 +119,7 @@ web = [
 ]
 # Convenience meta-packages
 all = [
-    "mediascribe[whisper,whisperx,faster-whisper,ocr,mcp,web,llm]",
+    "mediascribe[whisper,whisperx,faster-whisper,ocr,web,llm]",
 ]
 # Dev / CI tooling
 dev = [
@@ -158,10 +149,9 @@ dev = [
     # test_dev_extra_mirrors_build_requirements 钉住。
     "setuptools>=77.0",
     "wheel",
-]
-test = [
-    "pytest>=7.4.0",
-    "pytest-cov>=4.1.0",
+    # tests 直接 import yaml (test_cron_issue / test_docs_site / test_one_click)；
+    # 产品代码零 yaml import, 故属 dev 而非运行时依赖
+    "pyyaml>=6.0",
 ]
 
 [project.urls]

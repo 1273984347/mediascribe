@@ -8,9 +8,12 @@ truth for tool names and input schemas.
 ## Quick start
 
 ```bash
-pip install "mediascribe[mcp,faster-whisper]"
+pip install "mediascribe[faster-whisper]"
 python -m mediascribe.mcp_server
 ```
+
+The server is a hand-rolled standard-library JSON-RPC implementation over
+stdio — no MCP SDK, no extra dependency needed.
 
 Connect an MCP client to the stdio transport, for example:
 

@@ -44,7 +44,6 @@ updates:
       media-stack:
         patterns:
           - "yt-dlp"
-          - "ffmpeg-python"
           - "playwright"
       ml-stack:
         patterns:

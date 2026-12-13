@@ -22,7 +22,7 @@ welcome — bug reports, feature requests, documentation, code.
 ```bash
 git clone https://github.com/1273984347/mediascribe
 cd mediascribe
-python -m pip install -e ".[dev,ocr,web,mcp,faster-whisper]"
+python -m pip install -e ".[dev,ocr,web,faster-whisper]"
 pytest tests/ -q
 ```
 

@@ -10,4 +10,4 @@
 #   pip install -e ".[vad]"       智能分块 VAD (webrtcvad)
 # whisper extra = openai-whisper + torch 栈(P2-4 起不再是基础依赖,
 # CI/开发环境仍需要 —— 测试大量覆盖 whisper 路径)
--e .[web,faster-whisper,whisper,mcp]
+-e .[web,faster-whisper,whisper]

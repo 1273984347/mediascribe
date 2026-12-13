@@ -30,7 +30,7 @@ Useful combinations:
 pip install "mediascribe[whisperx]"          # opt-in WhisperX engine
 pip install "mediascribe[ocr]"               # WeChat MP image-article OCR
 pip install "mediascribe[web,faster-whisper]" # Web UI + default ASR engine
-pip install "mediascribe[mcp,faster-whisper]" # MCP server + default ASR engine
+pip install "mediascribe[faster-whisper]" # MCP server + default ASR engine
 pip install "mediascribe[dev]"               # tests + lint
 ```
 
@@ -59,7 +59,7 @@ pip install -r requirements.txt
 ```
 
 `requirements.txt` is an install **shim**, not a pure base-dependency list. It
-currently expands to `-e .[web,faster-whisper,whisper,mcp]`.
+currently expands to `-e .[web,faster-whisper,whisper]`.
 
 ## 2. Prepare model weights
 
@@ -212,7 +212,7 @@ percentage within the current stage.
 ## 7. MCP server (for LLM agents)
 
 ```bash
-pip install "mediascribe[mcp,faster-whisper]"
+pip install "mediascribe[faster-whisper]"
 python -m mediascribe.mcp_server
 ```
 
