@@ -5,8 +5,6 @@ Internationalization (i18n) - English/Chinese bilingual support
 
 import locale
 import os
-from contextlib import contextmanager
-from contextvars import ContextVar
 from typing import Optional
 
 
@@ -60,25 +58,11 @@ class Messages:
     """Bilingual messages registry"""
 
     # ==================== Header / 标题 ====================
-    HEADER_TITLE = {
-        "en": "MediaScribe - Batch Transcription",
-        "zh": "MediaScribe - 批量转录",
-    }
 
     # ==================== Steps / 步骤 ====================
     STEP_FETCH_USER = {
         "en": "Step 1: Fetching creator's profile...",
         "zh": "步骤1: 正在获取作者主页...",
-    }
-
-    STEP_FETCH_VIDEOS = {
-        "en": "Step 2: Fetching creator's videos...",
-        "zh": "步骤2: 正在获取作者往期视频...",
-    }
-
-    STEP_PROCESS = {
-        "en": "Step 3: Processing videos...",
-        "zh": "步骤3: 正在处理视频...",
     }
 
     # ==================== Success / 成功 ====================
@@ -92,16 +76,6 @@ class Messages:
         "zh": "共找到 {count} 个视频",
     }
 
-    SUCCESS_TRANSCRIBE = {
-        "en": "Transcription completed: {name}",
-        "zh": "转录完成: {name}",
-    }
-
-    SUCCESS_BATCH = {
-        "en": "Batch processing completed!",
-        "zh": "批量处理完成！",
-    }
-
     # ==================== Errors / 错误 ====================
     ERROR_NO_USER = {
         "en": "Failed to fetch creator's profile",
@@ -113,47 +87,13 @@ class Messages:
         "zh": "未找到任何视频",
     }
 
-    ERROR_MEDIA_URL = {
-        "en": "Failed to fetch media URL",
-        "zh": "无法获取媒体URL",
-    }
-
-    ERROR_DOWNLOAD = {
-        "en": "Download failed",
-        "zh": "下载失败",
-    }
-
-    ERROR_TRANSCRIBE = {
-        "en": "Transcription failed",
-        "zh": "转录失败",
-    }
-
-    ERROR_BROWSER = {
-        "en": "Browser error: {error}",
-        "zh": "浏览器错误: {error}",
-    }
-
-    ERROR_NETWORK = {
-        "en": "Network error: {error}",
-        "zh": "网络错误: {error}",
-    }
-
     # ==================== Warnings / 警告 ====================
     WARN_INTERRUPT = {
         "en": "User interrupted",
         "zh": "用户中断",
     }
 
-    WARN_NO_NEW_VIDEOS = {
-        "en": "No more new videos, stopping",
-        "zh": "无更多新视频，停止滚动",
-    }
-
     # ==================== Info / 信息 ====================
-    INFO_CONFIG = {
-        "en": "Current configuration",
-        "zh": "当前配置",
-    }
 
     INFO_CACHE_STATS = {
         "en": "Cache stats: total={total}, success={success}, failed={failed}",
@@ -165,21 +105,7 @@ class Messages:
         "zh": "跳过已处理: {count} 个",
     }
 
-    INFO_ELAPSED = {
-        "en": "Elapsed: {time}",
-        "zh": "已用时: {time}",
-    }
-
     # ==================== Prompt / 提示 ====================
-    PROMPT_MANUAL_DOUYIN = {
-        "en": "How to get Douyin media URL manually:",
-        "zh": "如何手动获取抖音媒体URL:",
-    }
-
-    PROMPT_MANUAL_STEPS = {
-        "en": "1. Open Douyin video in browser\n2. Press F12 -> Network tab\n3. Play video, find request starting with douyinvod.com\n4. Copy the URL",
-        "zh": "1. 在浏览器中打开抖音视频\n2. 按 F12 -> Network 标签\n3. 播放视频，找到 douyinvod.com 开头的请求\n4. 复制该 URL",
-    }
 
     # ==================== CLI / 命令行 ====================
     CLI_DESCRIPTION = {
@@ -343,14 +269,6 @@ Environment variables:
         "en": "CONFIG_INVALID: {error}",
         "zh": "CONFIG_INVALID：{error}",
     }
-    CLI_ENGINE_UNAVAILABLE = {
-        "en": "ENGINE_UNAVAILABLE: {engine} is not available. {hint}",
-        "zh": "ENGINE_UNAVAILABLE：{engine} 不可用。{hint}",
-    }
-    CLI_DEVICE_UNAVAILABLE = {
-        "en": "DEVICE_UNAVAILABLE: requested device {device} is not available",
-        "zh": "DEVICE_UNAVAILABLE：请求的设备 {device} 不可用",
-    }
 
     CLI_HELP_LOG_LEVEL = {
         "en": "Log level",
@@ -389,10 +307,6 @@ Environment variables:
     CLI_HELP_PLATFORM = {
         "en": "Only process videos of the given platform (bilibili, douyin, youtube, xiaohongshu, wechat_mp, tiktok); repeat to allow multiple. Default: all.",
         "zh": "仅处理指定平台的视频（bilibili, douyin, youtube, xiaohongshu, wechat_mp, tiktok），可重复以允许多个；默认全部处理。",
-    }
-    CLI_HELP_PLATFORM_INVALID = {
-        "en": "Invalid --platform value: {value}. Allowed: {allowed}.",
-        "zh": "--platform 取值非法: {value}。允许: {allowed}。",
     }
     CLI_WARN_PLATFORM_SKIPPED = {
         "en": "Skipped {video_id} (platform={platform} not in filter {filter_set})",
@@ -696,50 +610,10 @@ Environment variables:
     }
 
     # Platform-specific error messages / 平台错误
-    ERROR_YOUTUBE_BOT = {
-        "en": "YouTube bot check triggered; use cookies or a residential IP",
-        "zh": "触发 YouTube 机器人校验，请使用 cookies 或住宅 IP",
-    }
-    ERROR_XHS_LOGIN = {
-        "en": "Xiaohongshu note requires login",
-        "zh": "小红书笔记需要登录",
-    }
-    ERROR_WECHAT_RATE = {
-        "en": "WeChat MP rate-limited; wait a few minutes",
-        "zh": "微信公众号触发限流，请等待几分钟后重试",
-    }
-    ERROR_NO_PLAYWRIGHT = {
-        "en": "playwright not installed; run: pip install playwright && python -m playwright install chromium",
-        "zh": "未安装 playwright；请运行: pip install playwright && python -m playwright install chromium",
-    }
 
     # Platform-specific success summaries / 平台成功汇总
-    SUCCESS_YOUTUBE_DOWNLOAD = {
-        "en": "YouTube video downloaded: {title}",
-        "zh": "YouTube 视频已下载: {title}",
-    }
-    SUCCESS_XHS_DOWNLOAD = {
-        "en": "Xiaohongshu note downloaded: {title}",
-        "zh": "小红书笔记已下载: {title}",
-    }
-    SUCCESS_WECHAT_ARTICLE = {
-        "en": "WeChat article extracted: {title} ({chars} chars)",
-        "zh": "微信公众号文章已提取: {title}（{chars} 字）",
-    }
-    SUCCESS_WECHAT_VIDEO = {
-        "en": "WeChat video message downloaded: {title}",
-        "zh": "微信公众号视频消息已下载: {title}",
-    }
 
     # WeChat MP OCR labels
-    INFO_WECHAT_OCR_PARTIAL = {
-        "en": "WeChat article OCR partial: {success}/{total} images",
-        "zh": "公众号图片 OCR 部分成功: {success}/{total} 张",
-    }
-    INFO_WECHAT_OCR_NONE = {
-        "en": "No OCR engine available; skipping image OCR",
-        "zh": "未安装 OCR 引擎，跳过图片识别",
-    }
     STAGE_OCR = {
         "en": "OCR-ing images",
         "zh": "正在 OCR 图片",
@@ -978,35 +852,9 @@ Environment variables:
             "whisper.dll / ggml*.dll 一起预置到 {parent}"
         ),
     }
-    CPP_MODEL_NOT_FOUND = {
-        "en": (
-            "whisper.cpp GGML weight ggml-{model}.bin not found.\n"
-            "  Expected at: {dir}\n"
-            "  Provision: place the ggml weight file in that directory "
-            "(override the directory with MEDIASCRIBE_WHISPER_CPP_MODELS)"
-        ),
-        "zh": (
-            "未找到 whisper.cpp 的 GGML 权重 ggml-{model}.bin。\n"
-            "  应位于：{dir}\n"
-            "  预置方式：把 ggml 权重文件放到该目录"
-            "（可用 MEDIASCRIBE_WHISPER_CPP_MODELS 环境变量改目录）"
-        ),
-    }
     CPP_TRANSCODE_FAILED = {
         "en": "whisper.cpp: audio transcoding failed ({path})",
         "zh": "whisper.cpp: 音频转码失败（{path}）",
-    }
-    CPP_DLL_RUNTIME = {
-        "en": (
-            "whisper.cpp missing runtime DLLs (STATUS_DLL_NOT_FOUND) — the "
-            "official prebuilt package is dynamically linked; provision "
-            "whisper-cli.exe together with whisper.dll / ggml*.dll into {parent}"
-        ),
-        "zh": (
-            "whisper.cpp 缺少运行时 DLL（STATUS_DLL_NOT_FOUND）—— "
-            "官方预编译包是动态链接的，必须把 whisper-cli.exe 与同目录的 "
-            "whisper.dll / ggml*.dll 一起预置到 {parent}"
-        ),
     }
     CPP_RUN_FAILED = {
         "en": "whisper.cpp transcription failed (exit={code}): {tail}",
@@ -1491,10 +1339,6 @@ Environment variables:
     RECOVERY_YES = {"en": "yes", "zh": "是"}
     RECOVERY_NO = {"en": "no", "zh": "否"}
     RECOVERY_ACTIONS_LABEL = {"en": "Next actions:", "zh": "下一步操作："}
-    CLI_STRUCTURED_ERROR = {
-        "en": "{code}: {error}",
-        "zh": "{code}：{error}",
-    }
     CLI_RESULT_SUMMARY = {
         "en": "Input: {input} | Engine: {engine} | Model: {model} | Elapsed: {duration}s | Output: {path}",
         "zh": "输入：{input} | 引擎：{engine} | 模型：{model} | 耗时：{duration} 秒 | 输出：{path}",
@@ -2303,17 +2147,9 @@ Environment variables:
     }
 
 
-# Global i18n state
-#
-# P2-8(2026-11-20 架构评审): 语言态两层化 ——
-# * ``_current_lang`` 进程默认: ``set_language`` / ``init_language`` 写这里,
-#   CLI 启动期切换照旧全进程生效(worker 线程可见 —— 线程不继承 ContextVar,
-#   必须落在普通全局上);
-# * ``_lang_override`` ContextVar 逐上下文覆盖(performance.py 同款先例):
-#   长任务运行中用 :func:`scoped_language` 切语言只影响当前上下文/任务,
-#   不污染 in-flight 任务的文案。
+# Global i18n state: ``set_language`` / ``init_language`` write the process
+# default, which every thread sees (CLI switches it once at startup).
 _current_lang: str = "en"
-_lang_override: ContextVar = ContextVar("mediascribe_lang_override", default=None)
 
 
 def set_language(lang: str):
@@ -2322,13 +2158,11 @@ def set_language(lang: str):
     if lang not in ("en", "zh"):
         raise ValueError(f"Unsupported language: {lang}")
     _current_lang = lang
-    # 清当前上下文的覆盖 —— 显式 set_language 的优先级高于遗留 override
-    _lang_override.set(None)
 
 
 def get_language() -> str:
-    """Get the effective language (context override > process default)"""
-    return _lang_override.get() or _current_lang
+    """Get the current language"""
+    return _current_lang
 
 
 def init_language(lang: Optional[str] = None):
@@ -2338,21 +2172,6 @@ def init_language(lang: Optional[str] = None):
         set_language(lang)
     else:
         _current_lang = detect_language()
-
-
-@contextmanager
-def scoped_language(lang: str):
-    """上下文内覆盖语言(P2-8) — 进入设覆盖、退出恢复原值。
-
-    用途: 并发场景下各自任务用各自语言的文案(如 Web 长任务),
-    切换只对**新任务**生效,不影响 in-flight 任务。"""
-    if lang not in ("en", "zh"):
-        raise ValueError(f"Unsupported language: {lang}")
-    token = _lang_override.set(lang)
-    try:
-        yield
-    finally:
-        _lang_override.reset(token)
 
 
 def t(key: str, **kwargs) -> str:
@@ -2371,7 +2190,7 @@ def t(key: str, **kwargs) -> str:
         # Fallback: return the key
         return f"[{key}]"
 
-    lang = _lang_override.get() or _current_lang
+    lang = _current_lang
     msg: str = msg_dict.get(lang, msg_dict.get("en", f"[{key}]"))
     if kwargs:
         try:

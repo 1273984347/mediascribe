@@ -1,7 +1,7 @@
 """Example plugins for the mediascribe extension points.
 
-These modules are packaged so the entry points registered in
-``pyproject.toml`` (``vimeo`` downloader, ``t.cn`` URL transformer)
-resolve after ``pip install``.  They double as documentation: see
-docs/plugins.md for how to write your own.
+Reference code only: the package no longer registers any entry points
+(see the note in ``pyproject.toml``), so these files are never imported
+automatically.  Copy one and register it through your own entry point —
+docs/plugins.md shows how.
 """

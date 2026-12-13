@@ -116,9 +116,10 @@ skips `__pycache__` / `.pyc` / `.swp` / `.tmp` / `.bak`.
 * Only Manifest v3 is supported. Firefox MV3 is in progress upstream.
 * The icon files in `icons/` are placeholders. Drop in your
   own PNGs of the same names.
-* CORS: the Web UI's `FastAPI` must allow requests from
-  `chrome-extension://<id>`. Default FastAPI CORS is permissive
-  (`*`); tighten it in production.
+* CORS: the Web UI is restrictive by default — a built-in allowlist
+  (see `mediascribe/web/cors.py`) already covers local origins plus
+  `chrome-extension://` and `moz-extension://` origins, and `*` is
+  never used. If you override CORS settings, keep those origins in.
 * The `extension_builder` ZIP only bundles the `extension/`
   tree.  It does **not** include the Web UI source — you
   still need to install `pip install "mediascribe[web]"` to

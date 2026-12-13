@@ -14,14 +14,14 @@ class TestI18nExtras:
         from mediascribe.i18n import Messages, set_language, t
 
         set_language("en")
-        # HEADER_TITLE has both en and zh entries.
-        assert t("HEADER_TITLE") == Messages.HEADER_TITLE["en"]
+        # PIPE_TRANSCRIBE_EMPTY has both en and zh entries.
+        assert t("PIPE_TRANSCRIBE_EMPTY") == Messages.PIPE_TRANSCRIBE_EMPTY["en"]
 
     def test_messages_chinese(self):
         from mediascribe.i18n import set_language, t
 
         set_language("zh")
-        assert t("HEADER_TITLE") == "MediaScribe - 批量转录"
+        assert t("PIPE_TRANSCRIBE_EMPTY") == "转录结果为空"
 
     def test_messages_format_kwargs(self):
         from mediascribe.i18n import set_language, t

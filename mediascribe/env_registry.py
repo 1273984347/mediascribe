@@ -218,10 +218,10 @@ def iter_all_names() -> Iterator[str]:
 
 def describe(name: str, lang: Optional[str] = None) -> str:
     """取变量说明（双语；legacy 名回落到对应正名的说明）。"""
-    from .i18n import _current_lang, _lang_override  # noqa: PLC0415  # 避免顶层环
+    from .i18n import _current_lang  # noqa: PLC0415  # 避免顶层环
 
     if lang is None:
-        lang = _lang_override.get() or _current_lang
+        lang = _current_lang
     entry = ENV_VARS.get(canonical_name(name))
     if entry is None:
         return ""

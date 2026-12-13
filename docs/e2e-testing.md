@@ -38,7 +38,9 @@ MEDIASCRIBE_E2E=1 python -m pytest tests/test_e2e_real_urls.py
 ```
 
 Without the `MEDIASCRIBE_E2E=1` env var, the E2E tests are
-skipped so unit-test runs do not hit the network.
+skipped so unit-test runs do not hit the network. The variable is a
+test-suite gate only — the product itself never reads it, so it is
+deliberately not part of the env registry in `docs/configuration.md`.
 
 ## Recording a release
 

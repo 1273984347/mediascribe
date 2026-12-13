@@ -148,7 +148,7 @@ covers the **constructor** — to fall back at runtime, wrap the
 | Douyin        | `无法获取抖音视频的真实媒体 URL`                 | JS-rendered page or login-wall post     | Open in a browser, copy the `douyinvod.com` request URL, re-run with that. |
 | Douyin        | `douyinvod.com` 403 after direct use             | CDN signed URL expired (~24h)           | Re-extract from the page; do not cache media URLs. |
 | Xiaohongshu   | `playwright` not installed                       | Missing optional dep                    | `pip install playwright && python -m playwright install chromium`. |
-| Xiaohongshu   | `无法获取小红书视频的真实媒体 URL`               | Login wall / follow-required note       | Provide cookies via `settings.cookies` or a logged-in Playwright context. |
+| Xiaohongshu   | `无法获取小红书视频的真实媒体 URL`               | Login wall / follow-required note       | Extraction runs cookie-free by design; open the note in a logged-in browser and save the video manually, then transcribe the local file. |
 | Xiaohongshu   | Image-only note (图文笔记)                        | No video to download                    | Returns the first image as `.jpg`. Use OCR downstream if needed. |
 | WeChat MP     | `无法从文章中提取正文或视频`                     | Article deleted / banned / login-only   | The page returns a 200 with a stub; verify the URL in a browser first. |
 | WeChat MP     | `拉取文章 HTML 失败`                             | IP rate-limited (10.43 / 10.44 codes)   | Wait a few minutes, or route through a CN residential IP. |

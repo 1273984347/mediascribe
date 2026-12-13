@@ -1,10 +1,9 @@
 """
-Example plugin: a no-op downloader used in the plugin-system tests.
-
-This plugin is registered via the ``mediascribe.downloaders`` entry
-point in ``pyproject.toml`` so the test suite can discover it
-without manual imports.  It pretends to download a ``vimeo.com``
-URL and returns a stub ``DownloadResult``.
+Example plugin: a no-op downloader used as reference code.  Nothing
+registers it — the package no longer ships entry points, so the plugin
+system tests deliberately assert it stays *un*registered (see
+``tests/test_plugin_system.py``).  It pretends to download a
+``vimeo.com`` URL and returns a stub ``DownloadResult``.
 """
 
 from __future__ import annotations

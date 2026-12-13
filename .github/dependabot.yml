@@ -56,7 +56,6 @@ updates:
           - "ruff"
           - "pytest"
           - "pytest-cov"
-          - "pytest-asyncio"
           - "mypy"
           - "bandit"
 

@@ -1,6 +1,7 @@
 """
 Example plugin: a URL transformer that rewrites ``t.cn`` short links
-to their canonical form.  Registered via entry_points.
+to their canonical form.  Reference code only — nothing registers it;
+copy it and wire your own entry point (docs/plugins.md).
 """
 
 from __future__ import annotations

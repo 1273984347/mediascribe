@@ -26,11 +26,11 @@
 
 ## English
 
-**MediaScribe** is a powerful local-ASR video transcription tool that downloads videos from multiple platforms (Bilibili, Douyin, YouTube, Xiaohongshu, WeChat MP) and transcribes them using local AI models (Whisper, faster-whisper, WhisperX, whisper.cpp). ASR inference runs on your machine by default. URL downloads and model-weight acquisition require network access; local files with pre-provisioned weights can run fully offline. Optional LLM post-processing is an explicit opt-in, off by default, and sends truncated transcript text plus the title and source URL to the OpenAI-compatible API you configure.
+**MediaScribe** is a powerful local-ASR video transcription tool that downloads videos from multiple platforms (Bilibili, Douyin, YouTube, Xiaohongshu, WeChat MP, TikTok) and transcribes them using local AI models (Whisper, faster-whisper, WhisperX, whisper.cpp). ASR inference runs on your machine by default. URL downloads and model-weight acquisition require network access; local files with pre-provisioned weights can run fully offline. Optional LLM post-processing is an explicit opt-in, off by default, and sends truncated transcript text plus the title and source URL to the OpenAI-compatible API you configure.
 
 ### ✨ Key Features
 
-- 🎬 **Multi-Platform Support** - Bilibili, Douyin, YouTube, Xiaohongshu, WeChat MP, local files
+- 🎬 **Multi-Platform Support** - Bilibili, Douyin, YouTube, Xiaohongshu, WeChat MP, TikTok, local files
 - 🌍 **Local ASR by Default** - Inference stays on your machine; URL downloads and model-weight acquisition need network access (LLM post-processing is an explicit opt-in, off by default)
 - 🚀 **No Cookies Required** - Smart URL extraction bypasses authentication
 - 🤖 **Multiple AI Engines** - faster-whisper + small by default; whisper compatibility fallback with a notice; WhisperX is opt-in
@@ -181,7 +181,8 @@ mediascribe/
     ├── transcripts/     # <base>-<timestamp>.md transcripts
     ├── metadata/        # run metadata (json, one per transcript)
     ├── LATEST.txt       # pointer to newest transcript or archive summary
-    └── wiki/            # human-reviewed deliverables (审校稿)
+    └── vault/            # wiki vault: structured notes the product builds
+                          #   (human-reviewed deliverables live wherever you keep them)
 ```
 
 > **Transcription output.** Local runs write flat, per-type artifacts under
@@ -190,7 +191,9 @@ mediascribe/
 > (e.g. `douyin_<video_id>-<timestamp>.md`) — and run metadata in `metadata/`.
 > `LATEST.txt` points at the newest default artifact, which may be a single
 > transcript or an archive summary. Persistent download caching is opt-in and
-> off by default. Human-reviewed deliverables (审校稿) live in `output/wiki/`.
+> off by default. The wiki vault (structured notes the product builds) lives
+> at `<workspace>/vault/` — the workspace defaults to `output/`, and the vault
+> directory can be moved with `MEDIASCRIBE_VAULT_DIR`.
 
 ### 🧪 Testing
 
@@ -447,11 +450,11 @@ The library uses `pathlib` everywhere, normalises `~` and env-vars in user paths
 
 ## 中文
 
-**MediaScribe** 是一个强大的本地 ASR 视频转文字工具，可以从多个平台（B站、抖音、YouTube、小红书、微信公众号）下载视频，并使用本地 AI 模型（Whisper、faster-whisper、WhisperX、whisper.cpp）进行转录。**ASR 推理默认在本机执行**；URL 下载和模型权重获取需要网络，本地文件配合预置权重可完全离线运行。可选 LLM 后处理为显式 opt-in、默认关闭，启用后会把截断的转录文本及标题、来源 URL 发往您配置的 OpenAI 兼容 API。
+**MediaScribe** 是一个强大的本地 ASR 视频转文字工具，可以从多个平台（B站、抖音、YouTube、小红书、微信公众号、TikTok）下载视频，并使用本地 AI 模型（Whisper、faster-whisper、WhisperX、whisper.cpp）进行转录。**ASR 推理默认在本机执行**；URL 下载和模型权重获取需要网络，本地文件配合预置权重可完全离线运行。可选 LLM 后处理为显式 opt-in、默认关闭，启用后会把截断的转录文本及标题、来源 URL 发往您配置的 OpenAI 兼容 API。
 
 ### ✨ 核心特性
 
-- 🎬 **多平台支持** - B站、抖音、YouTube、小红书、微信公众号、本地文件
+- 🎬 **多平台支持** - B站、抖音、YouTube、小红书、微信公众号、TikTok、本地文件
 - 🌍 **ASR 默认本机** - 推理不上传；URL 下载和模型权重获取需要网络（LLM 后处理为显式 opt-in，默认关闭）
 - 🚀 **无需 Cookies** - 智能 URL 提取绕过认证
 - 🤖 **多种 AI 引擎** - 默认 faster-whisper + small；未安装时回退 whisper 并提示；WhisperX 需显式选择
