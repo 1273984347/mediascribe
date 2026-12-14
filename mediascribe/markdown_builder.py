@@ -27,8 +27,8 @@ from .zh_normalize import normalize_text
 __all__ = [
     "build_markdown",
     "clean_display_title",
-    "format_timestamp",
-    "group_segments_into_paragraphs",
+    "_format_timestamp",
+    "_group_segments_into_paragraphs",
     "split_into_paragraphs",
     "resolve_display_title",
 ]
@@ -80,7 +80,7 @@ _PARAGRAPH_PAUSE_SECONDS = 2.0
 _PARAGRAPH_MIN_CHARS = 120
 
 
-def format_timestamp(seconds: Optional[float]) -> str:
+def _format_timestamp(seconds: Optional[float]) -> str:
     """秒 → ``mm:ss``（超过 1 小时为 ``h:mm:ss``），非法输入返回空串。"""
     if seconds is None:
         return ""
@@ -103,7 +103,7 @@ def _segment_field(seg: Dict[str, Any], *keys: str) -> Any:
     return None
 
 
-def group_segments_into_paragraphs(
+def _group_segments_into_paragraphs(
     segments: Optional[List[Any]],
     *,
     target_chars: int = _PARAGRAPH_TARGET_CHARS,
@@ -328,7 +328,7 @@ def build_markdown(
     if low_conf:
         stamps: List[str] = []
         for flag in low_conf[:5]:
-            ts = format_timestamp(flag.get("start")) if flag.get("start") is not None else ""
+            ts = _format_timestamp(flag.get("start")) if flag.get("start") is not None else ""
             stamps.append(f"[{ts}]" if ts else "[?]")
         suffix = f" 等 {len(low_conf)} 段" if len(low_conf) > 5 else ""
         lines.append(
@@ -361,12 +361,12 @@ def build_markdown(
     # 仍按 ASR 分段(段落级时间戳必须锚定原始 segments,其文本为
     # raw ASR,属已知取舍)。
     segments = (transcription or {}).get("segments")
-    groups = group_segments_into_paragraphs(segments) if (segments and timestamps) else []
+    groups = _group_segments_into_paragraphs(segments) if (segments and timestamps) else []
     if groups:
         for group in groups:
             prefix = ""
             if timestamps and group["start"] is not None:
-                ts = format_timestamp(group["start"])
+                ts = _format_timestamp(group["start"])
                 if ts:
                     prefix = f"**[{ts}]** "
             lines.append(prefix + normalize_text(group["text"], language, zh_simplify))

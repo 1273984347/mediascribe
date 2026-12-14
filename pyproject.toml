@@ -59,10 +59,19 @@ classifiers = [
 # P2-4(2026-11-20 架构评审): 基础安装 = 纯编排层(约 40 包),
 # ASR 引擎栈(torch ≈ 2GB+)全部转 optional extra —— whisper-cpp 纯用户
 # 不再被迫拉 torch;`pip install "mediascribe[all]"` 行为与旧版一致。
+# 2026-12-14 补声明(第一性原理清理·批 6): 下列四个是包代码 import 了
+# 但此前未声明的运行时依赖(psutil/pillow 为 fail-open 降级依赖, 声明后
+# 正常路径恒可用; urllib3 随 requests 传递但被直接 import;
+# pypinyin 此前错挂在 dev extra, 却被 homophone/pinyin_search/learn 运行时
+# 使用——纯 pip install 用户永远走降级路径)。
 dependencies = [
     "yt-dlp>=2023.12.30",
     "requests>=2.31.0",
     "playwright>=1.40.0,<2",
+    "psutil>=5.9.0",
+    "pillow>=10.0.0",
+    "urllib3>=1.26,<3",
+    "pypinyin>=0.44.0",
 ]
 
 # Third-party plugins are discovered via entry_points; see docs/plugins.md.
@@ -136,8 +145,6 @@ dev = [
     "bandit>=1.7,<2.0",
     # 测试 mediascribe.llm_post_process 需要 openai 类型（CI 上 mock API 调用）
     "openai>=1.0.0",
-    # learn.compare 的拼音相似度过滤依赖 pypinyin（缺失时降级为不过滤）
-    "pypinyin>=0.44.0",
     # property-based tests (tests/test_properties.py) — 冲刺 A3 (2026-12-09)
     "hypothesis>=6.100",
     # 构建后端按 build-system.requires 原样镜像：tests/test_terms_loader.py

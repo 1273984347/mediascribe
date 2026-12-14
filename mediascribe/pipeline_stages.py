@@ -139,25 +139,25 @@ def _reset_download_cache() -> None:
 # ---------------------------------------------------------------------------
 # v3.2.0e: 取消异常 — stage 内部检测到 cancel_event 时抛
 # ---------------------------------------------------------------------------
-class TranscriptionResultError(RuntimeError):
+class _TranscriptionResultError(RuntimeError):
     """A transcription did not produce a valid, persistent result."""
 
     code = "RESULT_INVALID"
 
 
-class TranscriptionEmptyError(TranscriptionResultError):
+class TranscriptionEmptyError(_TranscriptionResultError):
     code = "TRANSCRIPTION_EMPTY"
 
 
-class NoSpeechError(TranscriptionResultError):
+class NoSpeechError(_TranscriptionResultError):
     code = "NO_SPEECH"
 
 
-class ResultValidationError(TranscriptionResultError):
+class ResultValidationError(_TranscriptionResultError):
     code = "RESULT_INVALID"
 
 
-class ResultWriteError(TranscriptionResultError):
+class ResultWriteError(_TranscriptionResultError):
     code = "RESULT_WRITE_FAILED"
 
 

@@ -77,7 +77,7 @@ class ModelLoadError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class WeightSpec:
+class _WeightSpec:
     """Weight specification for one (engine, model) pair."""
 
     engine: str
@@ -130,8 +130,8 @@ def whisper_cpp_models_dir() -> Path:
 # ---------------------------------------------------------------------------
 
 
-def _hf_spec(engine: str, model: str) -> WeightSpec:
-    return WeightSpec(
+def _hf_spec(engine: str, model: str) -> _WeightSpec:
+    return _WeightSpec(
         engine=engine,
         model=model,
         kind="hf-cache",
@@ -140,8 +140,8 @@ def _hf_spec(engine: str, model: str) -> WeightSpec:
     )
 
 
-def _openai_spec(model: str) -> WeightSpec:
-    return WeightSpec(
+def _openai_spec(model: str) -> _WeightSpec:
+    return _WeightSpec(
         engine=ENGINE_WHISPER,
         model=model,
         kind="openai-ckpt",
@@ -150,8 +150,8 @@ def _openai_spec(model: str) -> WeightSpec:
     )
 
 
-def _cpp_spec(model: str) -> WeightSpec:
-    return WeightSpec(
+def _cpp_spec(model: str) -> _WeightSpec:
+    return _WeightSpec(
         engine=ENGINE_WHISPER_CPP,
         model=model,
         kind="ggml-file",
@@ -160,7 +160,7 @@ def _cpp_spec(model: str) -> WeightSpec:
     )
 
 
-def weight_spec(engine: str, model: str) -> Optional[WeightSpec]:
+def weight_spec(engine: str, model: str) -> Optional[_WeightSpec]:
     """Return the weight spec for (engine, model); ``None`` for unknown pairs."""
     engine = (engine or "").strip()
     model = (model or "").strip()
@@ -229,7 +229,7 @@ class WeightStatus:
         )
 
 
-def _hf_present(spec: WeightSpec) -> Tuple[bool, str]:
+def _hf_present(spec: _WeightSpec) -> Tuple[bool, str]:
     root = Path(spec.location)
     if not root.exists():
         return False, t("WEIGHTS_HF_NO_DIR")
@@ -246,7 +246,7 @@ def _hf_present(spec: WeightSpec) -> Tuple[bool, str]:
     return False, t("WEIGHTS_SNAPSHOT_EMPTY")
 
 
-def _file_present(spec: WeightSpec) -> Tuple[bool, str]:
+def _file_present(spec: _WeightSpec) -> Tuple[bool, str]:
     p = Path(spec.location)
     if p.exists() and p.stat().st_size > 0:
         return True, t("WEIGHTS_FILE_PRESENT", mib=p.stat().st_size / 1024 / 1024)

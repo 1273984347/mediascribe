@@ -63,7 +63,7 @@ def _strip_noise_chars(s: str) -> str:
     return "".join(ch for ch in s if ch not in _NOISE_CHARS)
 
 
-def is_noise_divergence(d: Divergence) -> bool:
+def _is_noise_divergence(d: Divergence) -> bool:
     """纯虚词/语气词/代词性别差异 → True(如 的↔地、他↔它、尾缀"了"增删)。
 
     保守起见噪音集合只收语气词/结构助词/他她它 — 在↔再、终↔中等
@@ -128,7 +128,7 @@ def build_report(
     高优先(任一侧多字/漏字)置顶详列, 单字同音(多为对照稿噪声)折叠在
     后, 只计数不逐条的虚词/语气词差异殿后。
     """
-    content = [d for d in divergences if not is_noise_divergence(d)]
+    content = [d for d in divergences if not _is_noise_divergence(d)]
     noise_count = len(divergences) - len(content)
     major = [d for d in content if divergence_tier(d) == "major"]
     minor = [d for d in content if divergence_tier(d) == "minor"]
@@ -213,7 +213,7 @@ def divergences_to_payload(
     """
     # 噪声判定先算一次: content/noise 计数与逐条 type 共用,
     # 谓词做正则替换, 避免每条分歧重复计算 3 次。
-    noise_flags = [is_noise_divergence(d) for d in divergences]
+    noise_flags = [_is_noise_divergence(d) for d in divergences]
     tiers = [divergence_tier(d) for d in divergences]
     return {
         "main_model": main_model,

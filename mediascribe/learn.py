@@ -59,7 +59,7 @@ __all__ = [
     "learn_from_edit",
     "learn_from_edit_triaged",
     "write_pending_review_md",
-    "EditLearnReport",
+    "_EditLearnReport",
     "get_learned_terms",
     "get_prompt_terms",
     "detect_theme",
@@ -76,7 +76,7 @@ __all__ = [
     "audit_terms",
     "Correction",
     "LearnedTermsDB",
-    "TermFinding",
+    "_TermFinding",
 ]
 
 # 置信度阈值: 同一错误出现 N 次后自动确认
@@ -726,7 +726,7 @@ def learn_from_edit(
 
 
 @dataclass
-class EditLearnReport:
+class _EditLearnReport:
     """:func:`learn_from_edit_triaged` 的分流结果。"""
 
     accepted: list[tuple[str, str, str]]  # (wrong, right, context) 已入库
@@ -751,7 +751,7 @@ def learn_from_edit_triaged(
     *,
     source: str = "",
     path: Optional[Path] = None,
-) -> tuple[LearnedTermsDB, EditLearnReport]:
+) -> tuple[LearnedTermsDB, _EditLearnReport]:
     """保守闸版编辑学习 (U3, 2026-12-06)。
 
     与 :func:`learn_from_edit` 的差异: 候选对只有 ``right`` 命中库内
@@ -777,7 +777,7 @@ def learn_from_edit_triaged(
         else:
             pending.append(entry)
     _save_db(db, path)
-    return db, EditLearnReport(accepted=accepted, pending=pending)
+    return db, _EditLearnReport(accepted=accepted, pending=pending)
 
 
 def write_pending_review_md(
@@ -1066,7 +1066,7 @@ def clear_learned_terms(path: Optional[Path] = None) -> None:
 # 术语库卫生自检 (2026-11-02: SAFE_TERMS 重复对事故的工具化)
 # ---------------------------------------------------------------------------
 @dataclass
-class TermFinding:
+class _TermFinding:
     """一条术语库自检发现。"""
 
     severity: str  # "error" | "warning"
@@ -1079,7 +1079,7 @@ def _norm_term(s: str) -> str:
     return re.sub(r"[\W_]+", "", s, flags=re.UNICODE).casefold()
 
 
-def audit_terms(path: Optional[Path] = None) -> list[TermFinding]:
+def audit_terms(path: Optional[Path] = None) -> list[_TermFinding]:
     """术语库卫生自检 — 回填前后都应跑一次 (error 级清零才回填)。
 
     四类检查:
@@ -1103,7 +1103,7 @@ def audit_terms(path: Optional[Path] = None) -> list[TermFinding]:
     共享 wrong="" 的约定, 逐对检查只会产出误报。
     """
     db = _load_db(path)
-    findings: list[TermFinding] = []
+    findings: list[_TermFinding] = []
     pairs = [(c.wrong, c.right) for c in db.terms.values() if not c.prompt_only]
     if not pairs:
         return findings
@@ -1117,7 +1117,7 @@ def audit_terms(path: Optional[Path] = None) -> list[TermFinding]:
         if len(uniq) > 1:
             shown = " / ".join(repr(r) for r in uniq)
             findings.append(
-                TermFinding(
+                _TermFinding(
                     "error",
                     "conflict",
                     f"wrong={w!r} maps to {len(uniq)} distinct rights: {shown}; "
@@ -1130,7 +1130,7 @@ def audit_terms(path: Optional[Path] = None) -> list[TermFinding]:
     for w, r in sorted(pair_set):
         if w < r and (r, w) in pair_set:
             findings.append(
-                TermFinding("error", "reverse", f"{w!r}->{r!r} and {r!r}->{w!r} both present")
+                _TermFinding("error", "reverse", f"{w!r}->{r!r} and {r!r}->{w!r} both present")
             )
 
     # chain: A→B 且 B→C (C != B)
@@ -1141,7 +1141,7 @@ def audit_terms(path: Optional[Path] = None) -> list[TermFinding]:
         for t in sorted(targets.get(r, set())):
             if t != r:
                 findings.append(
-                    TermFinding(
+                    _TermFinding(
                         "warning",
                         "chain",
                         f"{w!r}->{r!r} and {r!r}->{t!r}: sequential replace hits twice",
@@ -1154,13 +1154,13 @@ def audit_terms(path: Optional[Path] = None) -> list[TermFinding]:
         nw, nr = _norm_term(w), _norm_term(r)
         if nw == nr:
             findings.append(
-                TermFinding("warning", "noop", f"{w!r}->{r!r}: identical after normalization")
+                _TermFinding("warning", "noop", f"{w!r}->{r!r}: identical after normalization")
             )
         norm_groups.setdefault((nw, nr), []).append((w, r))
     for group in norm_groups.values():
         if len(group) > 1:
             shown = ", ".join(f"{w!r}->{r!r}" for w, r in group)
-            findings.append(TermFinding("warning", "near_dup", f"variant duplicates: {shown}"))
+            findings.append(_TermFinding("warning", "near_dup", f"variant duplicates: {shown}"))
 
     return findings
 

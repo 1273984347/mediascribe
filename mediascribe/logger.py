@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 
-class ColoredFormatter(logging.Formatter):
+class _ColoredFormatter(logging.Formatter):
     """彩色日志格式化器（仅在支持的终端上）"""
 
     # ANSI 颜色代码
@@ -75,7 +75,7 @@ class Logger:
         # 控制台 handler
         console_handler = logging.StreamHandler(sys.stdout)
         console_handler.setLevel(logging.INFO)
-        console_handler.setFormatter(ColoredFormatter())
+        console_handler.setFormatter(_ColoredFormatter())
         self.logger.addHandler(console_handler)
 
         Logger._initialized = True

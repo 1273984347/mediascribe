@@ -185,7 +185,7 @@ class YtDlpDownloader(Downloader):
         if progress:
             last_bucket = [-1]
 
-            def progress_hook(data: dict[str, Any]) -> None:
+            def _progress_hook(data: dict[str, Any]) -> None:
                 status = data.get("status")
                 if status != "downloading":
                     return
@@ -208,7 +208,7 @@ class YtDlpDownloader(Downloader):
                 else:
                     logger.info("下载进度: %d 字节", downloaded)
 
-            ydl_opts["progress_hooks"] = [progress_hook]
+            ydl_opts["progress_hooks"] = [_progress_hook]
         return ydl_opts
 
     def _try_bilibili_fallback(

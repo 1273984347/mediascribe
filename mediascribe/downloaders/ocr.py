@@ -29,9 +29,9 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "clear_ocr_cache",
-    "ocr_via_paddle",
-    "ocr_via_tesseract",
-    "ocr_via_easyocr",
+    "_ocr_via_paddle",
+    "_ocr_via_tesseract",
+    "_ocr_via_easyocr",
     "recognize_image",
 ]
 
@@ -102,7 +102,7 @@ def clear_ocr_cache() -> None:
 # ---------------------------------------------------------------------------
 # 三引擎适配 — 原 WechatMpDownloader._ocr_via_* 方法,签名去 self
 # ---------------------------------------------------------------------------
-def ocr_via_paddle(img: "Image.Image", engine: str) -> Optional[str]:
+def _ocr_via_paddle(img: "Image.Image", engine: str) -> Optional[str]:
     """引擎 1：paddleocr（中文公众号文章首选）。显式指定失败即 None。"""
     try:
         # PaddleOCR 初始化耗时较长，复用进程内单例（与 easyocr 一致）
@@ -123,7 +123,7 @@ def ocr_via_paddle(img: "Image.Image", engine: str) -> Optional[str]:
     return None
 
 
-def ocr_via_tesseract(img: "Image.Image", engine: str, lang: str) -> Optional[str]:
+def _ocr_via_tesseract(img: "Image.Image", engine: str, lang: str) -> Optional[str]:
     """引擎 2：pytesseract（轻量，多语言）。显式指定失败即 None。"""
     try:
         import pytesseract  # type: ignore
@@ -137,7 +137,7 @@ def ocr_via_tesseract(img: "Image.Image", engine: str, lang: str) -> Optional[st
     return None
 
 
-def ocr_via_easyocr(img: "Image.Image", engine: str, lang: str) -> Optional[str]:
+def _ocr_via_easyocr(img: "Image.Image", engine: str, lang: str) -> Optional[str]:
     """引擎 3：easyocr（兜底）。显式指定失败即 None。"""
     # pytesseract 风格的语言代码 → easyocr 语言列表
     langs_map = {
@@ -167,15 +167,15 @@ def recognize_image(
 
     语义与拆分前 ``WechatMpDownloader._ocr_image`` 的级联部分逐字一致。"""
     if engine in ("auto", "paddleocr"):
-        text = ocr_via_paddle(img, engine)
+        text = _ocr_via_paddle(img, engine)
         if text:
             return text
     if engine in ("auto", "pytesseract"):
-        text = ocr_via_tesseract(img, engine, lang)
+        text = _ocr_via_tesseract(img, engine, lang)
         if text:
             return text
     if engine in ("auto", "easyocr"):
-        text = ocr_via_easyocr(img, engine, lang)
+        text = _ocr_via_easyocr(img, engine, lang)
         if text:
             return text
     return None

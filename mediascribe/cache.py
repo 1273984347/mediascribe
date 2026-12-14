@@ -144,7 +144,7 @@ def _save_index(cache_dir: Path, name: str, index: dict) -> None:
 
 
 @dataclass
-class CacheStats:
+class _CacheStats:
     """Snapshot of cache hit/miss/eviction counters."""
 
     hits: int
@@ -381,8 +381,8 @@ class PersistentDownloadCache(_PersistentIndexCache):
     def _remove_path(self, path: Path) -> None:
         path.unlink()
 
-    def stats(self) -> CacheStats:
-        return CacheStats(
+    def stats(self) -> _CacheStats:
+        return _CacheStats(
             hits=self._hits,
             misses=self._misses,
             stores=self._stores,

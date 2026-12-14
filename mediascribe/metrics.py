@@ -56,7 +56,7 @@ def _summarize(rows: Iterable[Dict[str, Any]], install_ids: Iterable[str]) -> Di
             matches.add(str(event.get("install_id")))
         return len(matches)
 
-    def terminal_count(result: str) -> int:
+    def _terminal_count(result: str) -> int:
         return count(
             "transcription_finished",
             predicate=lambda event: _terminal_result(event) == result,
@@ -96,9 +96,9 @@ def _summarize(rows: Iterable[Dict[str, Any]], install_ids: Iterable[str]) -> Di
         "opened_installs": opens,
         "recovery_selected_installs": recovery_selected,
         "recovered_installs": len(recovered),
-        "failed_installs": terminal_count("failed"),
-        "cancelled_installs": terminal_count("cancelled"),
-        "no_speech_installs": terminal_count("no_speech"),
+        "failed_installs": _terminal_count("failed"),
+        "cancelled_installs": _terminal_count("cancelled"),
+        "no_speech_installs": _terminal_count("no_speech"),
     }
     rates = {
         "submission_rate": _rate(submissions, first_runs),

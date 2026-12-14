@@ -522,7 +522,7 @@ def _register_submit_jobs_route(app: "FastAPI", workspace: Path, pipeline_factor
             last_bucket = [-1]
             next_segment_index = resume_plan.next_segment_index if resume_plan is not None else None
 
-            def maybe_set_checkpoint_identity() -> None:
+            def _maybe_set_checkpoint_identity() -> None:
                 path = audio_info.get("path")
                 fingerprint = audio_info.get("sha256")
                 if (
@@ -548,7 +548,7 @@ def _register_submit_jobs_route(app: "FastAPI", workspace: Path, pipeline_factor
                         runtime_auth_required=runtime_auth_required,
                     )
 
-            def advance_transcribe_progress(end: float) -> None:
+            def _advance_transcribe_progress(end: float) -> None:
                 duration = audio_info.get("duration")
                 if (
                     isinstance(duration, bool)
@@ -576,7 +576,7 @@ def _register_submit_jobs_route(app: "FastAPI", workspace: Path, pipeline_factor
                 audio_info["path"] = path
                 audio_info["sha256"] = audio_sha256(path)
                 audio_info["duration"] = probe_duration_seconds(path)
-                maybe_set_checkpoint_identity()
+                _maybe_set_checkpoint_identity()
 
             def on_decode_params(payload: dict[str, Any]) -> None:
                 nonlocal params_hash
@@ -585,7 +585,7 @@ def _register_submit_jobs_route(app: "FastAPI", workspace: Path, pipeline_factor
                     from mediascribe.web.job_recovery import validate_resume_decode
 
                     params_hash = validate_resume_decode(resume_plan, payload)
-                maybe_set_checkpoint_identity()
+                _maybe_set_checkpoint_identity()
 
             def on_segment(segment: dict[str, Any]) -> None:
                 nonlocal next_segment_index
@@ -618,7 +618,7 @@ def _register_submit_jobs_route(app: "FastAPI", workspace: Path, pipeline_factor
                     words=segment.get("words"),
                 )
                 next_segment_index = segment_index + 1
-                advance_transcribe_progress(float(segment["end"]))
+                _advance_transcribe_progress(float(segment["end"]))
 
             def prior_segments() -> list[dict]:
                 segments = []
@@ -634,12 +634,12 @@ def _register_submit_jobs_route(app: "FastAPI", workspace: Path, pipeline_factor
                     segments.append(segment)
                 return segments
 
-            def on_window_started(index: int, start: float, end: float) -> None:
+            def _on_window_started(index: int, start: float, end: float) -> None:
                 control.start_checkpoint_window(
                     job.job_id, window_index=index, start=start, end=end
                 )
 
-            def on_window_committed(
+            def _on_window_committed(
                 index: int, start: float, end: float, detected_language: str | None
             ) -> None:
                 control.commit_checkpoint_window(
@@ -649,9 +649,9 @@ def _register_submit_jobs_route(app: "FastAPI", workspace: Path, pipeline_factor
                     end=end,
                     detected_language=detected_language,
                 )
-                advance_transcribe_progress(end)
+                _advance_transcribe_progress(end)
 
-            def durable_progress(stage: str, percent: float) -> None:
+            def _durable_progress(stage: str, percent: float) -> None:
                 snapshot = control.snapshot(job.job_id)
                 if (
                     stage == "transcribe"
@@ -692,12 +692,12 @@ def _register_submit_jobs_route(app: "FastAPI", workspace: Path, pipeline_factor
                 segment_cb=on_segment,
                 audio_path_cb=on_audio_ready,
                 decode_params_cb=on_decode_params,
-                progress_sink=durable_progress,
+                progress_sink=_durable_progress,
                 checkpoint_capability=capability,
                 checkpoint_cursor=checkpoint_cursor,
                 prior_segments_cb=prior_segments,
-                checkpoint_window_started_cb=on_window_started,
-                checkpoint_window_committed_cb=on_window_committed,
+                checkpoint_window_started_cb=_on_window_started,
+                checkpoint_window_committed_cb=_on_window_committed,
                 resume_start=resume_plan.resume_start if resume_plan is not None else None,
                 resume_source=resume_source,
                 resume_audio_path=resume_plan.audio_path if resume_plan is not None else None,

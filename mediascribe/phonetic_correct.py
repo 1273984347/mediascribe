@@ -21,11 +21,11 @@ from dataclasses import dataclass
 
 from .learn import _edit_distance, _pinyin_lower
 
-__all__ = ["PhoneticFix", "phonetic_correct"]
+__all__ = ["_PhoneticFix", "phonetic_correct"]
 
 
 @dataclass
-class PhoneticFix:
+class _PhoneticFix:
     """一处语音纠错提议（供审校/评估审阅）。"""
 
     start: int
@@ -45,7 +45,7 @@ def phonetic_correct(
     *,
     min_len: int = 2,
     max_edit: int = 1,
-) -> tuple[str, list[PhoneticFix]]:
+) -> tuple[str, list[_PhoneticFix]]:
     """对 ``vocab`` 词目做语音键门控纠错, 返回 (新文本, 提议列表)。
 
     扫描方式: 对每个词目, 在文本上滑动等长窗口（含 ±1 长度——多字/少字
@@ -62,7 +62,7 @@ def phonetic_correct(
         ch_py = _pinyin_lower(ch) or ""
         py_prefix.append(prev + ch_py)
 
-    fixes: list[PhoneticFix] = []
+    fixes: list[_PhoneticFix] = []
     occupied: list[tuple[int, int]] = []  # 已替换/固定点区间, 防连锁/重叠
 
     def _overlaps(start: int, end: int) -> bool:
@@ -103,7 +103,7 @@ def phonetic_correct(
                 # 全等为 0; 距离 >1 视为不同词
                 if _edit_distance(window_py, term_py) > max_edit:
                     continue
-                fixes.append(PhoneticFix(i, i + window_len, window, term, term))
+                fixes.append(_PhoneticFix(i, i + window_len, window, term, term))
                 occupied.append((i, i + window_len))
                 break  # 该窗口长度命中一处即前进
     if not fixes:

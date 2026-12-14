@@ -51,7 +51,7 @@ from .pipeline_stages import _smart_pick_downloader
 
 
 @dataclass
-class VerifyArtifacts:
+class _VerifyArtifacts:
     """Artifact paths and metadata involved in one verification run."""
 
     transcript_path: Path
@@ -79,7 +79,7 @@ class DivergenceEvidence:
 # ---------------------------------------------------------------------------
 
 
-def locate_artifacts(transcript_path: Path, workspace_root: Path) -> VerifyArtifacts:
+def locate_artifacts(transcript_path: Path, workspace_root: Path) -> _VerifyArtifacts:
     """Locate the same-stem metadata JSON from a transcript path; extract
     the audio path and source URL.
 
@@ -105,7 +105,7 @@ def locate_artifacts(transcript_path: Path, workspace_root: Path) -> VerifyArtif
 
     source = metadata.get("source") or {}
     source_url = source.get("url") or source.get("raw_input")
-    return VerifyArtifacts(
+    return _VerifyArtifacts(
         transcript_path=transcript_path,
         metadata_path=metadata_path,
         metadata=metadata,
@@ -137,7 +137,7 @@ def extract_transcript_body(text: str) -> str:
     return "\n".join(lines)
 
 
-def ensure_audio(artifacts: VerifyArtifacts, settings: Any) -> Tuple[Path, bool]:
+def ensure_audio(artifacts: _VerifyArtifacts, settings: Any) -> Tuple[Path, bool]:
     """Reuse the on-disk audio; otherwise re-download from the source URL
     and extract audio.
 
@@ -164,7 +164,7 @@ def ensure_audio(artifacts: VerifyArtifacts, settings: Any) -> Tuple[Path, bool]
 # ---------------------------------------------------------------------------
 
 
-def transcribe_third_sample(
+def _transcribe_third_sample(
     audio_path: Path,
     transcriber: Any,
     *,
@@ -187,7 +187,7 @@ def _format_ts(seconds: float) -> str:
     return f"{mm:02d}:{ss:02d}"
 
 
-def write_sample_md(
+def _write_sample_md(
     out_path: Path,
     transcription: Dict[str, Any],
     *,
@@ -247,7 +247,7 @@ class _ThirdTextIndex:
             pos += len(text)
         self.text = "".join(parts)
 
-    def timestamp_at(self, char_pos: int) -> Optional[str]:
+    def _timestamp_at(self, char_pos: int) -> Optional[str]:
         for lo, hi, start in self.spans:
             if lo <= char_pos < hi:
                 return _format_ts(start)
@@ -306,7 +306,7 @@ def evidence_for(
         verdict = "同对照"
     else:
         verdict = "第三读"
-    return verdict, window, third.timestamp_at(max(0, tpos - 1))
+    return verdict, window, third._timestamp_at(max(0, tpos - 1))
 
 
 def collect_evidence(
@@ -498,7 +498,7 @@ def run_verify(
         )
         transcriber = FasterWhisperTranscriber(model, device=device)
     print(t("VERIFY_PRINT_SAMPLING", name=transcriber.name, model=model))
-    transcription = transcribe_third_sample(audio_path, transcriber, language=language)
+    transcription = _transcribe_third_sample(audio_path, transcriber, language=language)
     segs = transcription.get("segments") or []
     if not segs:
         raise RuntimeError(t("VERIFY_EMPTY"))
@@ -506,7 +506,7 @@ def run_verify(
     model_tag = re.sub(r"[^0-9A-Za-z]+", "", model) or "model"
     sample_path = transcript_path.with_name(f"third-sample-{transcript_path.stem}-{model_tag}.md")
     source_desc = artifacts.source_url or "unknown"
-    write_sample_md(
+    _write_sample_md(
         sample_path,
         transcription,
         model=model,

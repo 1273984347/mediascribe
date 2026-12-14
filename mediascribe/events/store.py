@@ -129,17 +129,17 @@ class EventStore:
         with self._lock, self._conn(create=True) as conn:
             return self._install_id(conn)
 
-    def first_run_completed(self) -> bool:
+    def _first_run_completed(self) -> bool:
         with self._lock, self._conn() as conn:
             row = conn.execute(
-                "SELECT value FROM event_identity WHERE key = 'first_run_completed'"
+                "SELECT value FROM event_identity WHERE key = '_first_run_completed'"
             ).fetchone()
             return row is not None
 
     def _mark_first_run_completed(self, conn: sqlite3.Connection) -> None:
         conn.execute(
             """
-            INSERT INTO event_identity(key, value) VALUES ('first_run_completed', '1')
+            INSERT INTO event_identity(key, value) VALUES ('_first_run_completed', '1')
             ON CONFLICT(key) DO UPDATE SET value = excluded.value
             """
         )
@@ -270,7 +270,7 @@ class EventStore:
         context = schema.common_context(event="first_run_started")
         with self._lock, self._conn(create=True) as conn:
             marker = conn.execute(
-                "SELECT value FROM event_identity WHERE key = 'first_run_completed'"
+                "SELECT value FROM event_identity WHERE key = '_first_run_completed'"
             ).fetchone()
             if marker is not None:
                 return False
