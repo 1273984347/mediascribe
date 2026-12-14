@@ -112,7 +112,3 @@ status:
 # Tail the .one-click.log log file (Ctrl-C to stop)
 logs:
     Get-Content -Path .one-click.log -Wait -ErrorAction SilentlyContinue
-
-# Start the Web UI via Docker compose
-docker-up:
-    {{python}} scripts/launch/one_click_up.py up --daemon --mode docker

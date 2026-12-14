@@ -1,7 +1,7 @@
 # Runtime dependencies — single source of truth is [project.dependencies] /
 # [project.optional-dependencies] in pyproject.toml.  This file is only a
-# thin install shim used by `make install` / `make dev`; CI and the
-# Dockerfile install extras directly via `pip install -e ".[...]"`.
+# thin install shim used by `make install` / `make dev`; CI installs
+# extras directly via `pip install -e ".[...]"`.
 #
 # NOTE: several extras are intentionally NOT pulled in here — opt in:
 #   pip install -e ".[llm]"       LLM 后处理 (openai, OpenAI-compatible API)

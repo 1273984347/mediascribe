@@ -224,9 +224,7 @@ jobs:
   # (Settings → Secrets and variables → Actions → Variables) AND configure
   # PyPI Trusted Publishing for this workflow (or switch the step to an
   # API token). Until then this job is skipped, so releases land on
-  # GitHub Releases only — there is no registry publish step (the
-  # Dockerfile is built locally via `docker compose up --build`; see
-  # docs/one-click.md). docker.yml only validates that build.
+  # GitHub Releases only — there is no registry publish step.
   # ------------------------------------------------------------------
   publish-pypi:
     name: publish · PyPI

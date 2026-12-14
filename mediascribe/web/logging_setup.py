@@ -12,8 +12,7 @@ import os
 def _configure_logging_from_env() -> None:
     """把 ``MEDIASCRIBE_LOG_LEVEL`` 应用到 root logger(幂等)。
 
-    docker-compose / Dockerfile 已经导出 ``MEDIASCRIBE_LOG_LEVEL=info``,
-    但此前代码从不读取 — 死配置。无法识别的取值直接忽略, 保持默认级别。
+    无法识别的取值直接忽略, 保持默认级别。
     """
     raw = os.environ.get("MEDIASCRIBE_LOG_LEVEL", "").strip().upper()
     if not raw:

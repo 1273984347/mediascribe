@@ -24,13 +24,11 @@ def _default_cors_origins() -> List[str]:
         # Local development dashboards with no explicit port.
         "http://localhost",
         "http://127.0.0.1",
-        # host.docker.internal — the docker-compose workflow (no port).
-        "http://host.docker.internal",
     ]
 
 
 _DEFAULT_CORS_ORIGIN_REGEX = (
-    r"^https?://(localhost|127\.0\.0\.1|host\.docker\.internal)(:\d+)?$"
+    r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
     r"|^chrome-extension://[a-z]+$"
     r"|^moz-extension://[a-f0-9-]{36,}$"
     # P2-2: ``file://`` 分支已删除 — 任意本地页面都能带着用户凭据场景

@@ -77,7 +77,7 @@ commit:
   labelled `cron-failure`. The next green nightly comments on that issue and
   closes it, so an open issue always means "still broken" and never "fixed but
   nobody closed it". A cancelled run does neither: it is evidence of neither a
-  failure nor a recovery. The weekly `bandit.yml` and `docker.yml` crons do the
+  failure nor a recovery. The weekly `bandit.yml` cron does the
   same, and each workflow only touches the issue it opened itself — a green
   nightly never closes a red bandit cron. `tests/test_cron_issue.py` runs the
   issue scripts in node and pins all of this.
@@ -119,9 +119,6 @@ have failed there — minutes earlier and without a queue. `make gate`,
 - The gate scripts write their status lines with ✅ and ❌. Where the console
   cannot show them (a GBK-encoded Windows shell), the characters appear as
   escapes such as `\u2705`; the gate never fails on its own output.
-- There is deliberately no Docker step. The docker workflow builds the image
-  in CI whenever its inputs change; a minutes-long, multi-GB build has no
-  place in a per-push gate.
 
 The release workflow builds sdist/wheel, prepares an offline wheelhouse and a
 fixed faster-whisper model revision, then runs
@@ -138,17 +135,13 @@ Bandit scan on paths touching production code (**MEDIUM+ blocks**);
 the release workflow re-runs it gating on **HIGH only**, so a medium
 finding stops the merge but does not by itself stop a tag release.
 
-## Docs and Docker gates
+## Docs gate
 
 - `docs.yml` builds the site with `mkdocs build --strict` on **every PR that
   touches `docs/**`, `mkdocs.yml` or `requirements-docs.txt`**, and deploys
   only from `main`. Doc dependencies are pinned in `requirements-docs.txt`
   (`mkdocs<2` / `mkdocs-material<10`) because MkDocs 2.0 removes the plugin
   system and has no migration path.
-- `docker.yml` builds the root `Dockerfile` (no registry push — the project
-  ships no image, users run `docker compose up --build`) when the Dockerfile,
-  compose file, or dependency declarations change, plus a weekly cron to catch
-  base-image rot. This is also what validates Dependabot's `docker` PRs.
 
 The [local gate](#the-local-gate) watches the same inputs for the
 documentation: it builds the site when `docs.yml` would.
@@ -168,7 +161,7 @@ releases lags).
 is `main` or a tag (so we always see the result of every commit
 on `main`, and never cancel a release run).
 
-`bandit.yml` and `docker.yml` key their concurrency group on the **event
+`bandit.yml` keys its concurrency group on the **event
 name** as well as the ref, so a weekly cron run can never be cancelled by a
 concurrent push — a cancelled run reports neither success nor failure, so it
 neither opens nor closes a `cron-failure` issue.

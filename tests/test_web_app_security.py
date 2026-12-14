@@ -52,7 +52,7 @@ except Exception:  # pragma: no cover
 
 @unittest.skipUnless(_HAS_FASTAPI, "fastapi not installed")
 class TestWebAppPublicHealth(unittest.TestCase):
-    """The health probe must not require auth — Docker / launcher hit it."""
+    """The health probe must not require auth — the launcher polls it."""
 
     def setUp(self):
         # Make sure no token is leaking from a parent test environment.
@@ -699,8 +699,8 @@ class TestPublicBaseUrl(unittest.TestCase):
 class TestNoTokenPublicClientGuard(unittest.TestCase):
     """MEDIASCRIBE_API_TOKEN 未配置时, 公网来源客户端必须被 403 拒绝。
 
-    覆盖两类合法零配置来源(127.0.0.1 直连 / docker bridge 网关)与
-    公网地址(TEST-NET-3)的区分; 更细的 LAN 收敛由端口绑定 + token 负责。
+    覆盖合法零配置来源(127.0.0.1 直连 / 内网网关)与公网地址(TEST-NET-3)
+    的区分; 更细的 LAN 收敛由端口绑定 + token 负责。
     """
 
     def setUp(self):
@@ -735,8 +735,8 @@ class TestNoTokenPublicClientGuard(unittest.TestCase):
         with self._client("::1") as c:
             self.assertEqual(c.get("/api/wiki").status_code, 200)
 
-    def test_docker_bridge_gateway_allowed(self):
-        # 宿主机经 127.0.0.1 端口映射进容器时, 来源是 bridge 网关地址
+    def test_private_gateway_allowed(self):
+        # 内网网关地址(172.16/12 段)属于 is_private —— 零配置下可信
         with self._client("172.17.0.1") as c:
             self.assertEqual(c.get("/api/wiki").status_code, 200)
 
@@ -744,8 +744,8 @@ class TestNoTokenPublicClientGuard(unittest.TestCase):
         with self._client("192.168.1.23") as c:
             self.assertEqual(c.get("/api/wiki").status_code, 200)
 
-    def test_health_stays_public_for_docker_probes(self):
-        # compose healthcheck 从容器内 localhost 打 /api/health, 不能被守卫拦
+    def test_health_stays_public_for_local_probes(self):
+        # 本机健康探测打 /api/health, 不能被守卫拦
         with self._client("127.0.0.1") as c:
             self.assertEqual(c.get("/api/health").status_code, 200)
 

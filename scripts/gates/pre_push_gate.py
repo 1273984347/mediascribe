@@ -18,12 +18,11 @@ does not stop the ones after it, so one run shows everything that needs fixing.
 Steps 1 and 3 were added on 2026-12-13. Of the 65 failed CI runs between
 2026-09-10 and 2026-12-12, eight failed on checks the local gate never made:
 five never started a job because GitHub rejected the workflow file, three on
-real bandit findings. Two more failed on a Dockerfile regression, and that
-one stays CI's job: the docker workflow builds the image whenever its inputs
-change, and a minutes-long, multi-GB build has no place in a per-push gate.
-Step 4 is here for the same reason — the docs workflow builds with
-``--strict``, and a page missing from the navigation fails it — not because
-docs builds failed in that period.
+real bandit findings. Step 4 is here for the same reason — the docs workflow
+builds with ``--strict``, and a page missing from the navigation fails it —
+not because docs builds failed in that period. (The Dockerfile regression
+of 2026-12-03 went away entirely: the Docker stack was removed on
+2026-12-13.)
 
 Usage:
     python scripts/gates/pre_push_gate.py              # everything

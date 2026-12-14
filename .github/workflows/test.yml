@@ -356,7 +356,7 @@ jobs:
   #    issue 留言并关闭。此前 issue 只能手动关, 修好之后它就一直挂着, 分不清
   #    「还没修」和「修了没关」。被取消的 run 既不算失败也不算恢复: 两个步骤
   #    都不动。只认本 workflow 自己的 issue 标题前缀, nightly 转绿不会去关
-  #    bandit / docker 周任务挂着的那个。脚本行为由 tests/test_cron_issue.py
+  #    bandit 周任务挂着的那个。脚本行为由 tests/test_cron_issue.py
   #    在 node 里真执行钉死。
   # -------------------------------------------------------------------------
   notify:
@@ -416,7 +416,7 @@ jobs:
               state: 'open', labels: label, per_page: 100,
             });
             // Only this workflow's issue: a green nightly says nothing about
-            // a red bandit or docker cron that may be open under the same label.
+            // a red bandit cron that may be open under the same label.
             const own = issues.data.filter(i => i.title.startsWith(titlePrefix));
             for (const issue of own) {
               await github.rest.issues.createComment({

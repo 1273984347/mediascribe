@@ -21,7 +21,6 @@
 #   make down       one-click: stop the daemonised Web UI
 #   make status     one-click: show whether the Web UI is running
 #   make logs       one-click: tail -f the .one-click.log log file
-#   make docker-up  one-click: start Web UI via Docker compose
 
 PY      ?= python
 PIP     ?= $(PY) -m pip
@@ -31,7 +30,7 @@ RUFF    ?= $(PY) -m ruff
 REQUIREMENTS      := requirements.txt
 REQUIREMENTS_DEV  := requirements-dev.txt
 
-.PHONY: help install dev test test-verbose test-e2e test-i18n test-cross test-imports test-syntax lint format gate push demo clean verify all install-browser up up-daemon down status logs docker-up
+.PHONY: help install dev test test-verbose test-e2e test-i18n test-cross test-imports test-syntax lint format gate push demo clean verify all install-browser up up-daemon down status logs
 
 help:
 	@echo "MediaScribe — available targets:"
@@ -51,13 +50,12 @@ help:
 	@echo "  clean           remove __pycache__ and build artefacts"
 	@echo "  verify          import + syntax + tests (agent smoke test)"
 	@echo ""
-	@echo "One-click Web UI (Docker + browser extension):"
+	@echo "One-click Web UI (browser extension):"
 	@echo "  up              start Web UI in foreground (Ctrl-C to stop)"
 	@echo "  up-daemon       start Web UI in background, return immediately"
 	@echo "  down            stop the daemonised Web UI"
 	@echo "  status          show whether the Web UI is running"
 	@echo "  logs            tail -f the .one-click.log log file"
-	@echo "  docker-up       start Web UI via Docker compose"
 
 install:
 	$(PIP) install -r $(REQUIREMENTS)
@@ -142,9 +140,6 @@ status:
 
 logs:
 	@if [ -f .one-click.log ]; then tail -f .one-click.log; else echo "(no .one-click.log yet)"; fi
-
-docker-up:
-	$(PY) scripts/launch/one_click_up.py up --daemon --mode docker
 
 # Help AI agents discover the right command
 # Equivalent without `make`:

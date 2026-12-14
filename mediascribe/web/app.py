@@ -331,8 +331,7 @@ def create_app(
     # Web 启动路径，而 Web 层只需要这个字符串。
     from mediascribe._version import __version__
 
-    # 附加修复: docker-compose 已设 ``MEDIASCRIBE_LOG_LEVEL=info`` 但代码
-    # 此前不读 — 在应用装配处应用一次(幂等)。
+    # 2026-11-28: 在应用装配处应用一次环境日志级别(幂等)。
     _configure_logging_from_env()
     if not (api_token or os.environ.get("MEDIASCRIBE_API_TOKEN", "")).strip():
         logger.warning(

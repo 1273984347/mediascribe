@@ -5,20 +5,18 @@ The launcher is split into:
 
 * ``scripts/launch/one_click_up.py`` — cross-platform Python entry point.
 * ``scripts/launch/one_click_up.sh`` / ``.ps1`` — thin wrappers.
-* ``Dockerfile`` + ``docker-compose.yml`` — Docker mode.
 * ``Makefile`` + ``justfile`` — convenience targets.
-* ``extension/manifest.json`` — host permission for Docker host.
+* ``extension/manifest.json`` — host permissions.
 
-These tests cover the contract that holds even when ffmpeg / docker /
-fastapi are not installed in the test environment:
+These tests cover the contract that holds even when ffmpeg / fastapi
+are not installed in the test environment:
 
 1. The Python launcher parses and exposes the expected sub-commands.
 2. The shell wrappers exist and forward arguments to Python.
-3. The Docker artefacts parse and reference the right services.
-4. The Makefile exposes the one-click targets.
-5. The extension manifest advertises host.docker.internal.
-6. The mkdocs nav links the user-facing documentation.
-7. The docs page mentions the canonical install commands.
+3. The Makefile exposes the one-click targets.
+4. The extension manifest advertises the local host origins.
+5. The mkdocs nav links the user-facing documentation.
+6. The docs page mentions the canonical install commands.
 
 The tests deliberately avoid actually starting a server.  Integration
 coverage for the live launcher lives in scripts that require a real
@@ -82,7 +80,6 @@ def test_one_click_launcher_module_imports():
         "_wait_for_health",
         "check_prereqs",
         "launch_local",
-        "launch_docker",
         "extension_hints",
         "cmd_up",
         "cmd_stop",
@@ -242,7 +239,7 @@ def test_powershell_wrapper_is_parseable():
 
 
 # ---------------------------------------------------------------------------
-# 3. Docker artefacts
+# 3. helpers
 # ---------------------------------------------------------------------------
 def _yaml_load_with_python_name(path: Path):
     """Load a YAML file that uses ``!!python/name`` tags (mkdocs does)."""
@@ -257,62 +254,39 @@ def _yaml_load_with_python_name(path: Path):
     return yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)
 
 
-def test_docker_compose_file_is_valid_yaml():
-    compose = ROOT / "docker-compose.yml"
-    assert compose.exists(), "docker-compose.yml is missing"
-    data = _yaml_load_with_python_name(compose)
-    assert "services" in data, "docker-compose.yml must have a top-level 'services'"
-    assert "web" in data["services"], "expected a 'web' service in docker-compose.yml"
-    web = data["services"]["web"]
-    assert "8000:8000" in str(web.get("ports", [])), "compose must expose port 8000"
-    assert "build" in web or "image" in web, "compose must define build or image"
-    health = web.get("healthcheck", {})
-    assert "test" in health, "compose healthcheck must define a test command"
-
-
-def test_dockerfile_exists_with_entrypoint():
-    dockerfile = ROOT / "Dockerfile"
-    assert dockerfile.exists()
-    text = dockerfile.read_text(encoding="utf-8")
-    assert "ENTRYPOINT" in text, "Dockerfile must declare ENTRYPOINT"
-    assert "EXPOSE" in text and "8000" in text, "Dockerfile must expose 8000"
-    assert "ffmpeg" in text, "Dockerfile must install ffmpeg"
-
-
 # ---------------------------------------------------------------------------
 # 4. Makefile + justfile
 # ---------------------------------------------------------------------------
 def test_makefile_one_click_targets():
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
-    for target in ("up:", "up-daemon:", "down:", "status:", "logs:", "docker-up:"):
+    for target in ("up:", "up-daemon:", "down:", "status:", "logs:"):
         assert target in mk, f"Makefile is missing one-click target {target}"
+    assert "docker-up" not in mk, "Docker 已整块移除(2026-12-13), Makefile 不得再提供 docker-up"
     # help text must mention the new section
     assert "One-click Web UI" in mk
     # .PHONY list must include the new targets
     phony_match = re.search(r"^\.PHONY:\s*(.+)$", mk, re.MULTILINE)
     assert phony_match, "Makefile must declare a .PHONY list"
     phony = phony_match.group(1)
-    for t in ("up", "up-daemon", "down", "status", "logs", "docker-up"):
+    for t in ("up", "up-daemon", "down", "status", "logs"):
         assert t in phony, f"Makefile .PHONY must include {t}"
 
 
 def test_justfile_one_click_recipes():
     just = (ROOT / "justfile").read_text(encoding="utf-8")
-    for recipe in ("up:", "up-daemon:", "down:", "status:", "logs:", "docker-up:"):
+    for recipe in ("up:", "up-daemon:", "down:", "status:", "logs:"):
         assert recipe in just, f"justfile is missing recipe {recipe}"
+    assert "docker-up" not in just, "Docker 已整块移除(2026-12-13), justfile 不得再提供 docker-up"
 
 
 # ---------------------------------------------------------------------------
 # 5. Browser extension manifest
 # ---------------------------------------------------------------------------
-def test_extension_manifest_lists_docker_internal_host():
+def test_extension_manifest_lists_local_hosts():
     manifest = json.loads((ROOT / "extension" / "manifest.json").read_text(encoding="utf-8"))
     hosts = manifest.get("host_permissions", [])
     assert any("localhost" in h for h in hosts), "host_permissions must include localhost"
-    assert any("host.docker.internal" in h for h in hosts), (
-        "host_permissions must include host.docker.internal so the "
-        "extension can talk to a dockerised Web UI"
-    )
+    assert not any("docker" in h for h in hosts), "Docker 已整块移除(2026-12-13)"
 
 
 # ---------------------------------------------------------------------------
@@ -347,11 +321,13 @@ def test_one_click_doc_covers_all_lifecycles():
         "up",
         "stop",
         "status",
-        "docker compose up",
         "## Loading the browser extension",
         "## Troubleshooting",
     ):
         assert token in doc, f"docs/one-click.md is missing {token!r}"
+    assert "docker" not in doc.lower(), (
+        "Docker 已整块移除(2026-12-13), one-click.md 不得再提 docker"
+    )
 
 
 # ---------------------------------------------------------------------------

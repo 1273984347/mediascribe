@@ -27,9 +27,8 @@ requires_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
 TITLES = {
     "test.yml": "MediaScribe nightly tests cron failed",
     "bandit.yml": "MediaScribe weekly bandit cron failed",
-    "docker.yml": "MediaScribe weekly docker build cron failed",
 }
-OTHER_WORKFLOW = "docker.yml"
+OTHER_WORKFLOW = "bandit.yml"
 RUN_URL = "https://github.invalid/o/r/actions/runs/123"
 
 # Stands in for actions/github-script: it wraps the step's script in an async
@@ -113,11 +112,6 @@ def _issue(workflow: str, number: int = 9) -> dict:
         ),
         (
             "bandit.yml",
-            "failure() && github.event_name == 'schedule'",
-            "success() && github.event_name == 'schedule'",
-        ),
-        (
-            "docker.yml",
             "failure() && github.event_name == 'schedule'",
             "success() && github.event_name == 'schedule'",
         ),
@@ -247,7 +241,7 @@ def test_a_green_run_closes_the_issue_and_says_why(tmp_path, workflow):
 @pytest.mark.parametrize("workflow", TITLES)
 def test_a_green_run_leaves_another_workflows_issue_alone(tmp_path, workflow):
     """The reason this is behaviour and not a comment: a green nightly says
-    nothing about a red bandit or docker cron."""
+    nothing about a red bandit cron."""
     foreign = _issue(OTHER_WORKFLOW if workflow != OTHER_WORKFLOW else "test.yml", number=5)
     calls = _run_script(tmp_path, _issue_step(workflow, "close")["with"]["script"], [foreign])
 

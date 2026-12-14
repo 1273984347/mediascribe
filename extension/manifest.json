@@ -13,8 +13,7 @@
   ],
   "host_permissions": [
     "http://localhost/*",
-    "http://127.0.0.1/*",
-    "http://host.docker.internal/*"
+    "http://127.0.0.1/*"
   ],
   "action": {
     "default_title": "Send to MediaScribe",

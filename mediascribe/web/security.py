@@ -31,11 +31,11 @@ except ImportError:  # pragma: no cover - optional
 def _trusted_no_auth_client(host: Optional[str]) -> bool:
     """无 token 模式下该客户端来源是否可信(2026-10-03 审查加固)。
 
-    威胁模型: "零配置 = 仅本机/内网"。公网来源一律拒绝; 两类合法的
-    零配置场景放行 —— 直连 127.0.0.1 的本地开发, 以及 docker bridge
-    网关(172.x/192.168.x, 宿主机经 127.0.0.1 端口映射进容器)。
-    更细的 LAN 收敛交给端口绑定(compose 默认 127.0.0.1:8000)与
-    ``MEDIASCRIBE_API_TOKEN``; 非 IP peer(测试客户端/unix socket)视为本地。
+    威胁模型: "零配置 = 仅本机/内网"。公网来源一律拒绝; 合法的
+    零配置场景放行 —— 直连 127.0.0.1 的本地开发, 以及内网网关
+    (172.x/192.168.x 等 is_private 段)。
+    更细的 LAN 收敛交给端口绑定与 ``MEDIASCRIBE_API_TOKEN``;
+    非 IP peer(测试客户端/unix socket)视为本地。
     """
     if not host:
         return True

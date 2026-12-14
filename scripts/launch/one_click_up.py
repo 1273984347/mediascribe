@@ -24,9 +24,6 @@ Usage::
     python scripts/launch/one_click_up.py --status
     python scripts/launch/one_click_up.py --stop
 
-    # Pick between local Python and Docker
-    python scripts/launch/one_click_up.py --mode docker
-
 The script is the canonical entry point.  The ``.sh`` / ``.ps1``
 wrappers in this folder just invoke it with the right Python
 interpreter.  ``make up`` / ``just up`` do the same.
@@ -120,19 +117,15 @@ def _wait_for_health(url: str, timeout: float = 30.0) -> bool:
 # ---------------------------------------------------------------------------
 # Pre-flight checks
 # ---------------------------------------------------------------------------
-def check_prereqs(mode: str) -> List[str]:
+def check_prereqs() -> List[str]:
     """Return a list of human-readable warnings / hard errors."""
     msgs: List[str] = []
-    if mode == "local":
-        if _which("ffmpeg") is None:
-            msgs.append("WARN: ffmpeg not on PATH (audio extract will fail).")
-        try:
-            import fastapi  # noqa: F401
-        except ImportError:
-            msgs.append('ERROR: fastapi not installed. Run: pip install "mediascribe[web]"')
-    elif mode == "docker":
-        if _which("docker") is None:
-            msgs.append("ERROR: docker not installed or not on PATH.")
+    if _which("ffmpeg") is None:
+        msgs.append("WARN: ffmpeg not on PATH (audio extract will fail).")
+    try:
+        import fastapi  # noqa: F401
+    except ImportError:
+        msgs.append('ERROR: fastapi not installed. Run: pip install "mediascribe[web]"')
     return msgs
 
 
@@ -186,41 +179,6 @@ def launch_local(host: str, port: int, *, reload: bool) -> LaunchResult:
     return LaunchResult(ok=True, mode="local", pid=proc.pid, url=url, messages=msgs)
 
 
-def launch_docker(host: str, port: int) -> LaunchResult:
-    """Start the Web UI via docker compose."""
-    if _which("docker") is None:
-        return LaunchResult(ok=False, mode="docker", messages=["docker not installed"])
-    compose_file = ROOT / "docker-compose.yml"
-    if not compose_file.exists():
-        return LaunchResult(
-            ok=False,
-            mode="docker",
-            messages=[f"docker-compose.yml missing at {compose_file}"],
-        )
-    cmd = ["docker", "compose", "-f", str(compose_file), "up", "-d", "--build"]
-    log_fp = open(LOG_FILE, "ab", buffering=0)
-    rc = subprocess.call(cmd, stdout=log_fp, stderr=subprocess.STDOUT, cwd=str(ROOT))
-    if rc != 0:
-        return LaunchResult(
-            ok=False, mode="docker", messages=[f"docker compose up failed (rc={rc})"]
-        )
-    # The container is named ``mediascribe-web`` per docker-compose.yml
-    # and exposes the same port.  PID file is a stand-in.
-    compose_pid = subprocess.check_output(
-        ["docker", "inspect", "-f", "{{.State.Pid}}", "mediascribe-web"],
-        text=True,
-    ).strip()
-    _write_pid(int(compose_pid))
-    url = f"http://{host}:{port}"
-    return LaunchResult(
-        ok=True,
-        mode="docker",
-        pid=int(compose_pid),
-        url=url,
-        messages=[f"docker container up; pid={compose_pid}"],
-    )
-
-
 # ---------------------------------------------------------------------------
 # Extension install hints
 # ---------------------------------------------------------------------------
@@ -241,7 +199,7 @@ def extension_hints(host: str, port: int) -> List[str]:
 # Top-level commands
 # ---------------------------------------------------------------------------
 def cmd_up(args: argparse.Namespace) -> int:
-    msgs = check_prereqs(args.mode)
+    msgs = check_prereqs()
     hard_errors = [m for m in msgs if m.startswith("ERROR")]
     if hard_errors:
         for m in hard_errors:
@@ -255,10 +213,7 @@ def cmd_up(args: argparse.Namespace) -> int:
         print(f"port {args.port} is already in use. Try --port <other>.")
         return 1
 
-    if args.mode == "docker":
-        result = launch_docker(args.host, args.port)
-    else:
-        result = launch_local(args.host, args.port, reload=args.reload)
+    result = launch_local(args.host, args.port, reload=args.reload)
     for m in result.messages:
         print(m)
     if not result.ok:
@@ -353,7 +308,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--host", default="127.0.0.1")
     common.add_argument("--port", type=int, default=8000)
-    common.add_argument("--mode", choices=["local", "docker"], default="local")
 
     p_up = sub.add_parser("up", parents=[common], help="Start the Web UI")
     p_up.add_argument("--daemon", action="store_true", help="Run in the background and exit")

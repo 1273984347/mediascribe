@@ -126,8 +126,7 @@ class Settings:
         wait_timeout_s: int = 1800,
     ):
         # workspace 根目录：显式参数 > MEDIASCRIBE_WORKSPACE 环境变量 > 默认 ./output
-        # （Docker 镜像 ENV MEDIASCRIBE_WORKSPACE=/workspace 指向挂载卷；web 层读取
-        # 同一 env，此处保持“env 优先于默认值、显式参数最优先”的一致语义。）
+        # （web 层读取同一 env，此处保持“env 优先于默认值、显式参数最优先”的一致语义。）
         if workspace_root is not None:
             self.workspace_root = Path(workspace_root)
         else:

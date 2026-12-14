@@ -141,7 +141,7 @@ jobs:
               state: 'open', labels: label, per_page: 100,
             });
             // Only this workflow's issue: a green bandit scan says nothing
-            // about a red nightly or docker cron under the same label.
+            // about a red nightly cron under the same label.
             const own = issues.data.filter(i => i.title.startsWith(titlePrefix));
             for (const issue of own) {
               await github.rest.issues.createComment({

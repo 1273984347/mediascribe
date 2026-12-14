@@ -287,9 +287,6 @@ def build_app(
     app.state.events_enabled = not is_internal_test() and event_retention_status()["enabled"]
     app.state.event_recorder = EventRecorder(surface="web")
 
-    # 附加修复: Docker 镜像已设 ``MEDIASCRIBE_WORKSPACE=/workspace`` 且
-    # compose 已挂卷, 但代码此前不读该变量, 导致容器内数据不落卷。
-    #
     # P0-3(2026-11-28): 默认工作区不再依赖启动 cwd —— 旧实现用
     # ``Path.cwd() / "web-workspace"``, 于是「从哪个目录启动」就决定了
     # 数据落点(历史任务/文稿/cookie 会静默「消失」), 且 pytest 的 cwd 是
