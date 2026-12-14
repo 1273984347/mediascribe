@@ -5,8 +5,7 @@
 郭芙）。外部参照: yazses vocab_correct 四道门（语音键/编辑距离/词长/固定点）。
 
 中文同音密度极高（国服 guófú ≈ 郭芙 guōfú），**默认不启用**——必须 opt-in
-（`--phonetic-correct` / 配置键 `phonetic_correct`），并先看评估报告
-（`scripts/pipeline/eval_phonetic_correct.py` 对已交付审校稿回放）。
+（`--phonetic-correct` / 配置键 `phonetic_correct`）。
 
 四道门（全部通过才替换）:
   G1 语音键: 候选片段拼音无调串 == 词目拼音无调串

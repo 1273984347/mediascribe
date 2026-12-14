@@ -3,8 +3,12 @@
 本目录是 **L2 层**（工作台以什么形态交付给用户）的实测基准，回答五个候选形态的
 **冷启动 / 驻留内存 / 分发体积 / 离线自包含 / 跨平台可移植性**。
 
+> **2026-12-13 清理**：选型已定（维持 B1 FastAPI + 浏览器现状壳），B2-B5 的
+> 脚手架源码（`apps/`）与 `bench_shell.py` 的 b2-b5 子命令已移除——它们只服务
+> 一次性选型，基准结论保留在下方表格中存档。`bench_shell.py` 现在只跑 B1。
+
 所有数字均在本机（Windows 11 / i7-13650HX / RTX 4060 Laptop / 16 GB）真跑得出，
-原始数据在 [`results.json`](./results.json)，**禁止**用估算值覆盖。
+**禁止**用估算值覆盖。
 
 ---
 
@@ -57,12 +61,7 @@ MEDIASCRIBE_DEVICE=cpu
 # 也可用 BENCH_PYTHON 环境变量指定，bench_shell.py 会自动回退到 sys.executable
 PY="python"
 
-$PY scripts/bench/shell/bench_shell.py b1 --runs 3   # FastAPI + uvicorn（现状）
-$PY scripts/bench/shell/bench_shell.py b2 --runs 3   # Vite+React 预构建壳（会跑 npm install + vite build）
-$PY scripts/bench/shell/bench_shell.py b4 --runs 3   # Electron（会跑 npm install + electron-builder）
-$PY scripts/bench/shell/bench_shell.py b3            # Tauri（只做环境探测 + 最小链接测试）
-$PY scripts/bench/shell/bench_shell.py b5 --runs 1   # 纯浏览器 WASM
-$PY scripts/bench/shell/bench_shell.py all --runs 3  # 全跑
+$PY scripts/bench/shell/bench_shell.py b1 --runs 3   # FastAPI + uvicorn（现状壳，唯一保留的候选）
 ```
 
 常用开关：
@@ -70,25 +69,16 @@ $PY scripts/bench/shell/bench_shell.py all --runs 3  # 全跑
 | 开关 | 作用 |
 |---|---|
 | `--runs N` | 冷启动重复次数（默认 3） |
-| `--skip-build` | 跳过 `npm install` / `vite build` / `electron-builder`，复用 `output/bench/shell/` 里的已有产物 |
-| `--skip-tauri-build` | 跳过完整 Tauri 编译，只用**最小链接测试**判定阻断原因（秒级） |
 
 ### 目录结构
 
 ```
 scripts/bench/shell/
-├── bench_shell.py          # 测量驱动（唯一入口）
-├── results.json            # 各候选原始数据 + 口径元信息 + 环境信息
-├── README.md               # 本文件
-└── apps/                   # 各候选的脚手架源码（入库）
-    ├── b2-react/           # Vite + React 等价最小工作台壳 + FastAPI 静态托管层
-    │   ├── package.json  vite.config.mjs  index.html
-    │   ├── src/            # main.jsx / App.jsx / styles.css
-    │   └── server.py       # 薄 ASGI 路由器: 静态壳在前, 其余路径原样转发给 mediascribe.web.app
-    ├── electron/            # main.js (拉起 sidecar + 开窗口) + package.json (electron-builder)
-    ├── tauri/               # src-tauri/ (Cargo.toml / tauri.conf.json / main.rs) + make_icons.py
-    └── b5-wasm/             # fetch_assets.py / drive.mjs (CDP 驱动) / diag_wasm.py / build_wasm.py
+├── bench_shell.py          # 测量驱动（唯一入口，仅 b1）
+├── results.json            # 各候选原始数据 + 口径元信息 + 环境信息（本地重跑生成）
+└── README.md               # 本文件（含 B1-B5 选型的历史结论存档）
 output/bench/shell/        # 构建产物（被 .gitignore 忽略, 不入库）
+```
 ```
 
 ---
