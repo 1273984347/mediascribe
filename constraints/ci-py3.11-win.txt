@@ -4,7 +4,6 @@
 # package set, so this file pins what WINDOWS resolved — do not reuse
 # the ubuntu one.
 #
-2026-12==15T16:49:59.7440042Z
 albucore==0.0.24
 albumentations==2.0.8
 annotated-doc==0.0.7

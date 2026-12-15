@@ -19,6 +19,7 @@ purpose).
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -28,9 +29,14 @@ HERE = Path(__file__).resolve().parent
 
 def entries_from_log(path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8").strip()
+    # 日志行可能带 GH 时间戳前缀("2026-12-15T16:50:01Z Successfully installed
+    # ..."), 视提取方式而存留 —— 先剥掉; 任何含 ":" 的 token 也不可能是
+    # pin(pkg 版本里没有冒号), 双保险。12-16 首次铺 windows 格时, 未剥的
+    # 时间戳被解析成 "2026-12==15T16:50:01Z" 直接打红 resolution。
+    text = re.sub(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+", "", text)
     entries = []
     for tok in text.split():
-        if "-" not in tok:
+        if "-" not in tok or ":" in tok or re.match(r"^\d{4}-\d{2}-\d{2}", tok):
             continue
         name, _, ver = tok.rpartition("-")
         if name.lower() == "mediascribe":
