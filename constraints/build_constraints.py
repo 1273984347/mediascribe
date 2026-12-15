@@ -52,7 +52,7 @@ def main(argv: list[str]) -> int:
         "ci-py3.12.txt": (
             si312,
             "# CI dependency lock — unit job (ubuntu, py3.12).  Regenerated from the\n"
-            "# \"Successfully installed\" line of the last green run's install step;\n"
+            '# "Successfully installed" line of the last green run\'s install step;\n'
             "# mediascribe itself is excluded (editable).  Rebuild with\n"
             "# constraints/build_constraints.py (see its docstring).  Versions differ\n"
             "# from the py3.11 file on purpose: each cell pins what IT resolved.\n#\n",
@@ -60,7 +60,7 @@ def main(argv: list[str]) -> int:
         "ci-py3.11.txt": (
             si311,
             "# CI dependency lock — unit job (ubuntu, py3.11).  Regenerated from the\n"
-            "# \"Successfully installed\" line of the last green run's install step;\n"
+            '# "Successfully installed" line of the last green run\'s install step;\n'
             "# mediascribe itself is excluded (editable).  Rebuild with\n"
             "# constraints/build_constraints.py (see its docstring).  Versions differ\n"
             "# from the py3.12 file on purpose: each cell pins what IT resolved.\n#\n",

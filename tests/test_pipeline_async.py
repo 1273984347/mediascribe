@@ -122,27 +122,7 @@ class TestFromSync(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # AsyncPipeline.run
 # ---------------------------------------------------------------------------
-class _NoStartupRamGuard:
-    """编排测试的宿主机解耦（2026-12-14）。
-
-    这几个类驱动完整管线，会经过 ASR 阶段的 W2 启动前 RAM 预检
-    （默认引擎 small → 1600MB 地板）。测试意图是异步编排，不是内存
-    充足性——真载模型的守卫行为由 test_resource_wait /
-    test_prompt_theme 覆盖，这里把缝（pipeline_stages.check_startup_ram）
-    接成恒 None，避免测试结果取决于宿主机瞬时可用内存。
-    """
-
-    def setUp(self):
-        super().setUp()
-        patcher = mock.patch(
-            "mediascribe.pipeline_stages.check_startup_ram",
-            lambda *a, **k: None,
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-
-class TestAsyncPipelineRun(_NoStartupRamGuard, unittest.TestCase):
+class TestAsyncPipelineRun(unittest.TestCase):
     def test_run_single_audio(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -157,7 +137,7 @@ class TestAsyncPipelineRun(_NoStartupRamGuard, unittest.TestCase):
 # ---------------------------------------------------------------------------
 # AsyncPipeline.run_batch
 # ---------------------------------------------------------------------------
-class TestAsyncPipelineRunBatch(_NoStartupRamGuard, unittest.TestCase):
+class TestAsyncPipelineRunBatch(unittest.TestCase):
     def test_empty_input_returns_empty(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -309,7 +289,7 @@ class TestSharedGpuSemaphore(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # v3.2.0x P1-8: 取消契约
 # ---------------------------------------------------------------------------
-class TestCancelContract(_NoStartupRamGuard, unittest.TestCase):
+class TestCancelContract(unittest.TestCase):
     """``cancel()`` 后 gather 不抛,结果按位置是 _FailedResult。"""
 
     def test_cancelled_batch_returns_failed_results_not_raise(self):
@@ -359,7 +339,7 @@ class TestCancelContract(_NoStartupRamGuard, unittest.TestCase):
 # ---------------------------------------------------------------------------
 # cancel
 # ---------------------------------------------------------------------------
-class TestAsyncPipelineCancel(_NoStartupRamGuard, unittest.TestCase):
+class TestAsyncPipelineCancel(unittest.TestCase):
     def test_cancel_returns_n_when_tasks_in_flight(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

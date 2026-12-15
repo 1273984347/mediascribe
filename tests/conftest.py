@@ -18,6 +18,24 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# ---------------------------------------------------------------------------
+# ASR 阶段的 W2 启动前 RAM 预检 —— 会话级 seam(2026-12-14)
+#
+# 约 19 个测试文件驱动完整管线（Pipeline()/Pipeline().transcribe(...)），
+# 都会经过 TranscribeStage 的启动预检：按引擎档位向宿主机要 1600MB+。
+# 这些测试验证的是编排逻辑，不是内存充足性 —— 让结果取决于宿主机瞬时
+# 可用内存（本机被桌面应用吃到 1.2GB 时会连环拦推送）是环境耦合缺陷。
+#
+# 这里把消费方 seam（pipeline_stages 里 from-import 绑定的名字）置为
+# 恒 None。守卫**原函数**在 runtime_guard，不受影响；需要特定守卫行为的
+# 测试（test_resource_wait / test_prompt_theme / test_pipeline_async）
+# 本来就 monkeypatch 这同一个名字覆盖 —— 专项覆盖不变，只是默认值改为
+# "无压力"。
+# ---------------------------------------------------------------------------
+import mediascribe.pipeline_stages as _pipeline_stages
+
+_pipeline_stages.check_startup_ram = lambda *a, **k: None
+
 
 def running_loop_in_main_thread() -> asyncio.AbstractEventLoop | None:
     """Return the event loop that is still running in the main thread, if any.
