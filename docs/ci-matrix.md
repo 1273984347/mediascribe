@@ -73,6 +73,18 @@ commit:
 
 `tests/test_workflow_hygiene.py` pins both rules.
 
+**The unit cells are pinned.** Their install step sets
+`PIP_CONSTRAINT=constraints/ci-py<version>.txt`, so a push run reproduces
+the environment of the last green run instead of re-resolving "today's
+PyPI" (the 2026-09-10 → 2026-12-12 window had 11 drift-caused red runs).
+Each file pins exactly what that cell resolved — py3.11 and py3.12
+deliberately differ on six packages (`numpy`, `scipy`, `av`, `networkx`,
+`tifffile`, `setuptools`) because each Python version resolves its own
+wheels. Rebuild them from a green run's install log with
+`constraints/build_constraints.py`. The nightly **never** sets
+`PIP_CONSTRAINT`: it stays the drift detector, and the push-green ≠
+nightly-green divergence is that design, not a bug.
+
 - **Its issue closes itself.** A red nightly opens, or comments on, an issue
   labelled `cron-failure`. The next green nightly comments on that issue and
   closes it, so an open issue always means "still broken" and never "fixed but

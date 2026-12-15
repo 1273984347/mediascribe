@@ -154,6 +154,12 @@ jobs:
         # 的 torch 是 whisper 缓存用例的硬依赖(见上面 unit job 的说明)。
         # 去掉 whisperx 省下的是 pyannote→speechbrain→lightning 那条链,
         # 不是 torch 本身 —— 原注释把收益说大了。
+        # 2026-12-16 依赖锁定(方案 A): PIP_CONSTRAINT 把本格钉在它自己上次
+        # 全绿解析的环境上(constraints/ci-py<ver>.txt, 由
+        # constraints/build_constraints.py 从绿色 run 的安装日志再生)。
+        # nightly 刻意不挂约束 —— 它是漂移探测器, push 绿≠nightly 绿是设计。
+        env:
+          PIP_CONSTRAINT: constraints/ci-py${{ matrix.python-version }}.txt
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev,ocr,web,faster-whisper]"
