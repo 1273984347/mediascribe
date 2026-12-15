@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Rebuild constraints/ci-py{311,312}.txt from a green run's install log.
+"""Rebuild the constraints/ci-*.txt locks from a green run's install logs.
 
 Usage (run from the repository root, log files passed as arguments):
 
-    python constraints/build_constraints.py <si-312.txt> <si-311.txt>
+    python constraints/build_constraints.py <si-312.txt> <si-311.txt> <si-win311.txt> <si-win312.txt>
 
-Each input file is the ``Successfully installed ...`` line copied out of the
-unit job's install step of the last green run (gh run view --job <id> --log).
+Each input file is the ``Successfully installed ...`` line copied out of one
+cell's install step of the last green run (``gh run view --job <id> --log``),
+in that order: ubuntu py3.12, ubuntu py3.11, windows py3.11, windows py3.12.
 Mediascribe itself is excluded — the editable install is not constrained.
 
 Why these files exist: CI resolves "today's PyPI" unless constrained.  The
-unit job pins its environment with PIP_CONSTRAINT so a push is reproducible;
-the nightly never sets PIP_CONSTRAINT and stays the drift detector (the
-push-green ≠ nightly-green divergence is that design, on purpose).
+pinned jobs set PIP_CONSTRAINT so a push reproduces the environment of the
+last green run; the nightly never sets PIP_CONSTRAINT and stays the drift
+detector (the push-green ≠ nightly-green divergence is that design, on
+purpose).
 """
 
 from __future__ import annotations
@@ -44,10 +46,14 @@ def entries_from_log(path: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
+    if len(argv) != 5:
         print(__doc__)
+        print(
+            "example: python constraints/build_constraints.py\n"
+            "  <si-312.txt> <si-311.txt> <si-win311.txt> <si-win312.txt>"
+        )
         return 2
-    si312, si311 = Path(argv[1]), Path(argv[2])
+    si312, si311, siwin311, siwin312 = (Path(a) for a in argv[1:])
     targets = {
         "ci-py3.12.txt": (
             si312,
@@ -55,7 +61,7 @@ def main(argv: list[str]) -> int:
             '# "Successfully installed" line of the last green run\'s install step;\n'
             "# mediascribe itself is excluded (editable).  Rebuild with\n"
             "# constraints/build_constraints.py (see its docstring).  Versions differ\n"
-            "# from the py3.11 file on purpose: each cell pins what IT resolved.\n#\n",
+            "# from the other files on purpose: each cell pins what IT resolved.\n#\n",
         ),
         "ci-py3.11.txt": (
             si311,
@@ -63,7 +69,22 @@ def main(argv: list[str]) -> int:
             '# "Successfully installed" line of the last green run\'s install step;\n'
             "# mediascribe itself is excluded (editable).  Rebuild with\n"
             "# constraints/build_constraints.py (see its docstring).  Versions differ\n"
-            "# from the py3.12 file on purpose: each cell pins what IT resolved.\n#\n",
+            "# from the other files on purpose: each cell pins what IT resolved.\n#\n",
+        ),
+        "ci-py3.11-win.txt": (
+            siwin311,
+            "# CI dependency lock — integration cell (windows, py3.11; runs the full\n"
+            "# non-network suite).  Regenerated from the cell's own install log;\n"
+            "# mediascribe itself is excluded (editable).  Windows resolves its own\n"
+            "# package set, so this file pins what WINDOWS resolved — do not reuse\n"
+            "# the ubuntu one.\n#\n",
+        ),
+        "ci-py3.12-win.txt": (
+            siwin312,
+            "# CI dependency lock — integration cell (windows, py3.12).  Regenerated\n"
+            "# from the cell's own install log; mediascribe itself is excluded\n"
+            "# (editable).  Windows resolves its own package set, so this file pins\n"
+            "# what WINDOWS resolved — do not reuse the ubuntu one.\n#\n",
         ),
     }
     for out_name, (src, header) in targets.items():

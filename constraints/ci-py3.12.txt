@@ -2,7 +2,7 @@
 # "Successfully installed" line of the last green run's install step;
 # mediascribe itself is excluded (editable).  Rebuild with
 # constraints/build_constraints.py (see its docstring).  Versions differ
-# from the py3.11 file on purpose: each cell pins what IT resolved.
+# from the other files on purpose: each cell pins what IT resolved.
 #
 albucore==0.0.24
 albumentations==2.0.8

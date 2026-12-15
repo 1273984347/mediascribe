@@ -264,6 +264,12 @@ jobs:
         # 缓存相关用例的硬依赖(见 unit job 说明); 去掉 whisperx 省的是
         # pyannote/speechbrain/lightning 链, 不是 torch。
         if: github.event_name != 'schedule' && inputs.nightly_deps != true
+        # 2026-12-16 依赖锁定: 每个 matrix 格钉在它自己上次全绿解析的环境上
+        # (ubuntu 格用 ci-py<ver>.txt, windows 格用 ci-py<ver>-win.txt —— 两边
+        # 解析出的包集不同, 勿混用)。约束文件由 constraints/build_constraints.py
+        # 从绿色 run 的安装日志再生。nightly 条件步(下)刻意不挂约束。
+        env:
+          PIP_CONSTRAINT: ${{ runner.os == 'Linux' && format('constraints/ci-py{0}.txt', matrix.python-version) || format('constraints/ci-py{0}-win.txt', matrix.python-version) }}
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev,ocr,web,faster-whisper]"
