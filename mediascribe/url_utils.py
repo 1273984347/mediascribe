@@ -143,9 +143,12 @@ def resolve_short_url(url: str, timeout: int = 10) -> Optional[str]:
                 req = urllib.request.Request(url, headers=headers)
                 # 行内 nosec 的理由同上（https 前缀 + 白名单主机）
                 with urllib.request.urlopen(req, timeout=timeout) as response:  # nosec B310
-                    real_url = response.url
-                    logger.info("解析成功: %s", real_url)
-                    return real_url
+                    # mypy 2.5 起:未标注的 Any 赋值会让后续 return 触发
+                    # no-any-return,这里与上方分支一样显式标注(独立命名,
+                    # 避免对 135 行已声明变量的 no-redef)。
+                    retry_url: str = response.url
+                    logger.info("解析成功: %s", retry_url)
+                    return retry_url
             except Exception as e2:
                 logger.warning("GET 请求也失败: %s (%s)", url, e2)
         else:

@@ -301,7 +301,11 @@ class AsyncPipeline:
         """
         loop = asyncio.get_running_loop()
         if runner is not None:
-            return await loop.run_in_executor(None, runner)
+            # runner 的静态类型是 Callable[[], Any],run_in_executor 因此返回
+            # Future[Any];mypy >=2.5 的 no-any-return 会拦截直接 return。
+            # 显式落一层标注,把 Any 收敛回声明的 TranscriptResult。
+            result: TranscriptResult = await loop.run_in_executor(None, runner)
+            return result
         kwargs.setdefault("cancel_event", self._cancel_event)
         return await loop.run_in_executor(
             None, lambda: self._sync.transcribe(source_input, **kwargs)
