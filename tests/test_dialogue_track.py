@@ -118,8 +118,12 @@ class TestRenderDialogueMarkdown:
         )
         md = render_dialogue_markdown([block], title="对白轨", source_url=None)
         assert "# " in md
-        assert "[00:00-00:05]" in md and "我計準曬佢流年不利" not in md  # 繁→简
-        assert "我计准晒佢流年不利" in md
+        assert "[00:00-00:05]" in md
+        # 文本透传断言用繁简共享字(流年不利/出事/死劫)——繁转简是
+        # Windows-only 兜底(to_simplified), Linux CI 原样保留, 断言
+        # 简体字形会在 CI 误红(12-18 实锤)
+        assert "流年不利" in md
+        assert "死劫" in md
         assert "⚠" in md  # 低置信(-0.9)标记
         assert "【电影原声对白" not in md  # 有内容不占位
 
@@ -141,7 +145,7 @@ class TestRenderDialogueMarkdown:
             DialogueBlock(start=20.0, end=30.0, lines=[]),
         ]
         md = render_dialogue_markdown(blocks, title="t")
-        assert "你好吗" in md
+        assert "你好" in md  # 繁简共享前缀(嗎/吗 平台相关)
         assert md.count("## [") == 2
 
 

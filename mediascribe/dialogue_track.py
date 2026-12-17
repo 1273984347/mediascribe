@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .i18n import t
-from .zh_normalize import to_simplified
+from .zh_normalize import SIMPLIFIED_ZH_PROMPT, to_simplified
 
 logger = logging.getLogger(__name__)
 
@@ -244,7 +244,13 @@ def transcribe_clip(
     *,
     initial_prompt: Optional[str] = None,
 ) -> list[dict[str, Any]]:
-    """强制 yue + vad off 转写单个切窗, 返回相对时间戳行(过滤空文本)。"""
+    """强制 yue + vad off 转写单个切窗, 返回相对时间戳行(过滤空文本)。
+
+    yue 的输出层繁转简在非 Windows 平台不可用(zh_normalize 零依赖兜底
+    仅限 Windows), 因此按 zh_normalize 文档的"源头层"方案注入简体
+    prompt, 让模型直接生成简体——跨平台一致。
+    """
+    prompt = SIMPLIFIED_ZH_PROMPT + " " + initial_prompt if initial_prompt else SIMPLIFIED_ZH_PROMPT
     segs, _info = model.transcribe(
         str(clip),
         language="yue",
@@ -252,7 +258,7 @@ def transcribe_clip(
         best_of=5,
         vad_filter=False,
         condition_on_previous_text=False,
-        initial_prompt=initial_prompt,
+        initial_prompt=prompt,
     )
     return [
         {
