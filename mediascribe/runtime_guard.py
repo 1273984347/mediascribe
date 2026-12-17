@@ -249,12 +249,15 @@ def wait_for_ram(
     probe: Optional[Callable[[], Optional[int]]] = None,
     sleep: Optional[Callable[[float], None]] = None,
     cancel_event: Any = None,
+    log_every_s: float = 60.0,
 ) -> RamWaitOutcome:
     """等待可用 RAM 升到 ``floor_mb`` 以上 (--wait-resources, U1)。
 
     首探即达标不 sleep; ``probe`` 每轮调用 (默认 :func:`ram_available_mb`,
     None=fail-open 继续等); ``cancel_event.is_set()`` 立即返回 cancelled
     (batch 取消协作)。超时返回 unsatisfied + 最后一次读数。
+    等待期每 ``log_every_s`` 秒发一次进度 WARN (P2, 2026-12-17 命案场:
+    门内静默 ~20 分钟, 用户视角=卡死); 0 = 关闭。
     """
     probe_fn = probe or ram_available_mb
     sleep_fn = sleep or time.sleep
@@ -270,6 +273,7 @@ def wait_for_ram(
         return RamWaitOutcome(satisfied=True, available_mb=available)
 
     waited = 0.0
+    last_log = 0.0
     while waited < timeout_s:
         if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
             return RamWaitOutcome(satisfied=False, available_mb=available, cancelled=True)
@@ -278,6 +282,17 @@ def wait_for_ram(
         available = _read()
         if available is not None and available >= floor_mb:
             return RamWaitOutcome(satisfied=True, available_mb=available)
+        if log_every_s > 0 and waited - last_log >= log_every_s:
+            logger.warning(
+                t(
+                    "RUNTIME_RAM_WAIT_PROGRESS",
+                    available=available if available is not None else "?",
+                    floor=floor_mb,
+                    waited_min=round(waited / 60.0, 1),
+                    timeout_min=round(timeout_s / 60.0, 1),
+                )
+            )
+            last_log = waited
     return RamWaitOutcome(satisfied=False, available_mb=available)
 
 

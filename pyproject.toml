@@ -97,6 +97,13 @@ whisperx = [
 faster-whisper = [
     "faster-whisper>=0.10.0,<2",
 ]
+# P1/P3 (2026-12-18): 拉片/解说类对白轨恢复(--dialogue-track)的可选
+# 声源分离。demucs 为重依赖(torch 栈上的独立模型), 未安装时
+# --vocal-separate 自动降级 ffmpeg DSP 预处理 —— 本 extra 只是
+# "要更好的插段识别质量"时的显式安装入口。
+dialogue = [
+    "demucs>=4.0,<5",
+]
 # VAD (voice activity detection) for smart chunking
 vad = [
     "webrtcvad>=2.0.10",

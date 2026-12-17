@@ -131,6 +131,44 @@ class TestWaitForRam:
         assert outcome.cancelled is True
         assert outcome.satisfied is False
 
+    def test_wait_logs_periodic_progress(self, caplog) -> None:
+        # P2 (12-17 命案场): 门内静默 20 分钟, 用户视角=卡死。
+        # 等待期每 log_every_s 输出一次进度 WARN(读数/地板/已等/超时)。
+        import logging
+
+        def probe() -> Optional[int]:
+            return 3000
+
+        with caplog.at_level(logging.WARNING, logger="mediascribe.runtime_guard"):
+            outcome = wait_for_ram(
+                6000,
+                timeout_s=60.0,
+                poll_s=15.0,
+                probe=probe,
+                sleep=lambda s: None,
+                log_every_s=30.0,
+            )
+        assert outcome.satisfied is False
+        # poll 15s × timeout 60s → 30s/60s 两个日志点(数字锚点, 不用语言关键词)
+        progress = [
+            r for r in caplog.records if "3000" in r.getMessage() and "6000" in r.getMessage()
+        ]
+        assert len(progress) == 2
+
+    def test_satisfied_immediately_no_progress_log(self, caplog) -> None:
+        # 首探达标 → 无任何进度日志
+        import logging
+
+        with caplog.at_level(logging.WARNING, logger="mediascribe.runtime_guard"):
+            outcome = wait_for_ram(
+                6000,
+                probe=lambda: 7000,
+                sleep=lambda s: None,
+                log_every_s=30.0,
+            )
+        assert outcome.satisfied is True
+        assert [r for r in caplog.records if "6000" in r.getMessage()] == []
+
 
 # ---------------------------------------------------------------------------
 # stage 集成 — settings.wait_resources 分支

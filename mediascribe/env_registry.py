@@ -55,6 +55,14 @@ ENV_VARS: Dict[str, Entry] = {
     ),
     "MEDIASCRIBE_ZH_SIMPLIFY": _e("Normalize traditional → simplified Chinese", "繁体归一为简体"),
     "MEDIASCRIBE_CLEANUP_MEDIA": _e("Delete media after transcription", "转录后删除媒体文件"),
+    "MEDIASCRIBE_DIALOGUE_TRACK": _e(
+        "Generate dialogue track for film-commentary videos (--dialogue-track)",
+        "拉片/解说类对白轨恢复（对白/解说分轨稿）",
+    ),
+    "MEDIASCRIBE_VOCAL_SEPARATE": _e(
+        "demucs vocal separation before insert transcription",
+        "插段转写前先做 demucs 人声分离",
+    ),
     "MEDIASCRIBE_CLEANUP_FORCE": _e("Bypass the reversible-cleanup gate", "绕过可逆清理门控"),
     "MEDIASCRIBE_CACHE_DIR": _e(
         "Persistent download/chunk cache root (not ASR weights)",

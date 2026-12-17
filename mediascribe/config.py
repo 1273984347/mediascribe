@@ -124,6 +124,8 @@ class Settings:
         batched: bool = False,
         wait_resources: bool = False,
         wait_timeout_s: int = 1800,
+        dialogue_track: bool = False,
+        vocal_separate: bool = False,
     ):
         # workspace 根目录：显式参数 > MEDIASCRIBE_WORKSPACE 环境变量 > 默认 ./output
         # （web 层读取同一 env，此处保持“env 优先于默认值、显式参数最优先”的一致语义。）
@@ -242,6 +244,19 @@ class Settings:
         # --wait-resources / --wait-timeout。等待进出场写 resource_notices。
         self.wait_resources = bool(wait_resources)
         self.wait_timeout_s = int(wait_timeout_s)
+
+        # P1 (2026-12-18 命案场): 拉片/解说类对白轨恢复 — 主转写后按解说
+        # 时间戳空洞定位电影原声插段, 强制 yue + vad off + DSP 预处理补识别,
+        # 产出 <name>-dialogue.md 分轨对白稿。CLI --dialogue-track 或
+        # MEDIASCRIBE_DIALOGUE_TRACK=1 同效。需要 faster-whisper 引擎。
+        self.dialogue_track = bool(dialogue_track) or os.environ.get(
+            "MEDIASCRIBE_DIALOGUE_TRACK", ""
+        ).lower() in ("1", "true", "yes", "on")
+        # P3: 插段转写前先做 demucs 人声分离(可选重依赖; 未安装自动降级
+        # DSP 预处理)。CLI --vocal-separate 或 MEDIASCRIBE_VOCAL_SEPARATE=1。
+        self.vocal_separate = bool(vocal_separate) or os.environ.get(
+            "MEDIASCRIBE_VOCAL_SEPARATE", ""
+        ).lower() in ("1", "true", "yes", "on")
 
         # O7 (2026-12-06): 题材化 initial_prompt — 指定题材后, 术语库中
         # 该题材的 prompt_only 专名词条(如 fengshen 的 李艮/九湾河/

@@ -644,6 +644,7 @@ class TestDefaultChain(unittest.TestCase):
                 "extract_audio",
                 "vocab_detect",
                 "transcribe",
+                "dialogue_track",
                 "assemble",
                 "cleanup",
             ],

@@ -158,6 +158,28 @@ _common_transcribe_opts.add_argument(
     ),
 )
 _common_transcribe_opts.add_argument(
+    "--dialogue-track",
+    action="store_true",
+    default=argparse.SUPPRESS,
+    help=(
+        "拉片/解说类对白轨恢复（P1, 2026-12-18 命案场）：按解说时间戳空洞定位"
+        "电影原声插段, 强制 yue + vad off + DSP 预处理（立体声中置提取+降噪）"
+        "补识别, 产出 <name>-dialogue.md 分轨对白稿（对白块/占位标记），审校层"
+        "按模板拼回正文。需要 faster-whisper 引擎; 模型恒用 large-v3（走缓存,"
+        "主跑即 large-v3 时零额外显存）。环境变量 MEDIASCRIBE_DIALOGUE_TRACK=1 同效"
+    ),
+)
+_common_transcribe_opts.add_argument(
+    "--vocal-separate",
+    action="store_true",
+    default=argparse.SUPPRESS,
+    help=(
+        "对白轨插段转写前先做 demucs 人声分离（P3, 需 pip install demucs;"
+        "未安装自动降级 DSP 预处理）。仅在 --dialogue-track 下生效。"
+        "环境变量 MEDIASCRIBE_VOCAL_SEPARATE=1 同效"
+    ),
+)
+_common_transcribe_opts.add_argument(
     "--allow-model-download",
     action="store_true",
     default=argparse.SUPPRESS,
@@ -477,6 +499,10 @@ def _settings_from_args(args, file_cfg: dict) -> Settings:
         audio_only=_audio_only,
         cleanup_media=bool(getattr(args, "cleanup_media", False))
         or bool(file_cfg.get("cleanup_media", False)),
+        dialogue_track=bool(getattr(args, "dialogue_track", False))
+        or bool(file_cfg.get("dialogue_track", False)),
+        vocal_separate=bool(getattr(args, "vocal_separate", False))
+        or bool(file_cfg.get("vocal_separate", False)),
         allow_model_download=bool(getattr(args, "allow_model_download", False))
         or bool(file_cfg.get("allow_model_download", False)),
         batched=bool(getattr(args, "batched", False)) or bool(file_cfg.get("batched", False)),

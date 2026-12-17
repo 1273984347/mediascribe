@@ -41,6 +41,8 @@ still work but log a deprecation warning.
 | `MEDIASCRIBE_CACHE_DIR` | Root for persistent download/chunk caches (not ASR weights) | 持久下载/分块缓存根目录（不含 ASR 模型权重） |
 | `MEDIASCRIBE_CLEANUP_FORCE` | Bypass the reversible-cleanup gate | 绕过可逆清理门控 |
 | `MEDIASCRIBE_CLEANUP_MEDIA` | Delete media after transcription | 转录后删除媒体文件 |
+| `MEDIASCRIBE_DIALOGUE_TRACK` | Generate dialogue track for film-commentary videos (--dialogue-track) | 拉片/解说类对白轨恢复（对白/解说分轨稿） |
+| `MEDIASCRIBE_VOCAL_SEPARATE` | demucs vocal separation before insert transcription | 插段转写前先做 demucs 人声分离 |
 | `MEDIASCRIBE_CORS_ORIGINS` | Comma-separated CORS allow-list override | CORS 白名单（逗号分隔覆盖） |
 | `MEDIASCRIBE_CUSTOM_TERMS` | Custom terms file for post-processing | 后处理自定义术语表 |
 | `MEDIASCRIBE_DEVICE` | Force device: cuda / cpu / auto | 强制设备：cuda / cpu / auto |

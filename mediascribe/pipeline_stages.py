@@ -930,6 +930,66 @@ class TranscribeStage(Stage):
         return " ".join(parts) if parts else None
 
 
+class DialogueTrackStage(Stage):
+    """P1 (2026-12-18 命案场): 拉片/解说类对白轨恢复(--dialogue-track)。
+
+    主转写(vad on + zh)在电影原声插段产出空段或幻觉串——本 stage 按解说
+    时间戳空洞定位插段, 强制 yue + vad off + DSP 预处理(立体声中置提取)
+    补识别, 产出 ``<base>-dialogue.md`` 分轨对白稿(对白块/占位标记),
+    审校层按模板拼回正文。逻辑在 :mod:`mediascribe.dialogue_track`。
+
+    需要 faster-whisper 引擎(其他引擎静默跳过, resource_notices 留痕);
+    模型恒用 large-v3(粤语小模型不可用), 走 ``_get_cached_model`` 缓存
+    ——主跑即 large-v3 时零额外显存。
+    """
+
+    name = "dialogue_track"
+
+    def should_run(self, ctx: PipelineContext) -> bool:
+        # 引擎不匹配时不在此拦截 —— run() 里发引擎跳过 notice(可发现性)
+        return bool(
+            ctx.settings.dialogue_track and ctx.audio_path is not None and ctx.transcription
+        )
+
+    def run(self, ctx: PipelineContext) -> PipelineContext:
+        from .dialogue_track import recover_dialogue_track
+        from .transcribers.faster_whisper import (
+            _get_cached_model,
+            _resolve_compute_type,
+        )
+
+        if not ctx.settings.dialogue_track:
+            return ctx
+        if ctx.engine_name != "faster-whisper":
+            ctx.resource_notices.append(t("DLG_STAGE_SKIP_ENGINE", engine=ctx.engine_name or "?"))
+            return ctx
+        segments = (
+            ctx.transcription.get("segments") if isinstance(ctx.transcription, dict) else None
+        ) or []
+        if not ctx.audio_path or not segments:
+            return ctx
+        ctx.raise_if_cancelled()
+        device = ctx.settings.device or "cpu"
+        model = _get_cached_model("large-v3", device, _resolve_compute_type(device))
+        base = ctx.base_name or "transcript"
+        out_path = ctx.settings.transcripts_dir / f"{base}-dialogue.md"
+        source_url = ctx.downloaded.webpage_url if ctx.downloaded else None
+        result = recover_dialogue_track(
+            ctx.audio_path,
+            segments,
+            out_path,
+            model=model,
+            model_name="large-v3",
+            vocal_separate=ctx.settings.vocal_separate,
+            source_url=source_url,
+        )
+        if result is not None:
+            ctx.resource_notices.append(t("DLG_STAGE_DONE", path=str(result)))
+        else:
+            ctx.resource_notices.append(t("DLG_STAGE_NO_INSERTS"))
+        return ctx
+
+
 # ---------------------------------------------------------------------------
 # 2026-12-09 机械拆分: AssembleStage 与 Cleanup 家族迁至独立模块
 # (mediascribe/assemble_stage.py / mediascribe/cleanup_stage.py)。
@@ -965,6 +1025,7 @@ def default_chain(
         ExtractAudioStage(),
         VocabDetectStage(),
         TranscribeStage(transcriber),
+        DialogueTrackStage(),
         AssembleStage(
             resolve_output_path=resolve_output_path,
             resolve_metadata_path=resolve_metadata_path,
